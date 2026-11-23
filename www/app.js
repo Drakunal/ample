@@ -717,6 +717,14 @@
   }
 
   /* ================= INSIGHTS ================= */
+  const compactInr = n => {
+    const a = Math.abs(n), sg = n < 0 ? '-' : '';
+    if (a >= 1e7) return `${sg}₹${+(a / 1e7).toFixed(1)}Cr`;
+    if (a >= 1e5) return `${sg}₹${+(a / 1e5).toFixed(1)}L`;
+    if (a >= 1e3) return `${sg}₹${+(a / 1e3).toFixed(a >= 1e4 ? 0 : 1)}k`;
+    return `${sg}₹${Math.round(a)}`;
+  };
+
   function viewInsights() {
     const st = stats(viewMonth);
     const isNow = viewMonth === thisMonth();
@@ -738,28 +746,86 @@
         ? `${rateDiff === 0 ? 'Same savings rate as' : `${Math.abs(rateDiff)}% ${rateDiff > 0 ? 'higher' : 'lower'} than`} ${mName(prevM)} (${inr(saveAmt)} saved)`
         : `Saving ${inr(saveAmt)} of your ${inr(st.income)} take-home`);
 
-    // Actual split bar (Needs / Wants / Unplanned / Save)
-    const nSpent = st.groups.needs, wSpent = st.groups.wants, oSpent = st.other;
-    const splitBase = Math.max(st.income, st.spent, 1);
-    const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / splitBase * 100}%"></i>` : '';
-    const splitBar = `<div class="split" role="img" aria-label="Needs ${inr(nSpent)}, Wants ${inr(wSpent)}${oSpent ? `, Unplanned ${inr(oSpent)}` : ''}, Saving ${inr(saveAmt)}">${seg('n', nSpent)}${seg('w', wSpent + oSpent)}${seg('s', saveAmt)}</div>`;
-
     const hero = `
       <section class="hero rv" style="--i:${i++}">
         <span class="eyebrow">${isNow ? 'Projected savings rate' : 'Savings rate'}</span>
         <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${savePct}%</span>
         <span class="sub">${heroSub}</span>
-        ${splitBar}
-        <div class="stats">
-          <div><span class="k"><i class="sw-spent"></i>Needs ${pct(nSpent, st.income)}%</span><span class="v">${inr(nSpent)}</span></div>
-          <div><span class="k"><i class="sw-plan"></i>Wants ${pct(wSpent + oSpent, st.income)}%</span><span class="v">${inr(wSpent + oSpent)}</span></div>
-          <div><span class="k"><i class="sw-save"></i>Saving ${Math.max(savePct, 0)}%</span><span class="v ${st.onTrack < 0 ? 'over-t' : ''}">${inr(st.onTrack)}</span></div>
+      </section>`;
+
+    // 1. Money Mix Donut Chart (Needs / Wants & Unplanned / Saving)
+    const nSpent = st.groups.needs, wSpent = st.groups.wants + st.other;
+    const donutSegs = [
+      { label: 'Needs', val: nSpent, cls: 'd-needs', sw: 'sw-spent' },
+      { label: st.other ? 'Wants & other' : 'Wants', val: wSpent, cls: 'd-wants', sw: 'sw-plan' },
+      { label: st.onTrack < 0 ? 'Over budget' : 'Saving', val: st.onTrack < 0 ? -st.onTrack : saveAmt, cls: st.onTrack < 0 ? 'd-over' : 'd-save', sw: st.onTrack < 0 ? 'sw-over' : 'sw-save' },
+    ];
+    const donutTotal = Math.max(sum(donutSegs, s => s.val), 1);
+    const R = 46, C = 2 * Math.PI * R;
+    let offset = 0;
+    const arcs = donutSegs.filter(s => s.val > 0).map(s => {
+      const len = (s.val / donutTotal) * C;
+      const gap = donutSegs.filter(x => x.val > 0).length > 1 ? Math.min(3, len * 0.25) : 0;
+      const arc = `<circle class="d-arc ${s.cls}" cx="64" cy="64" r="${R}" stroke-dasharray="${Math.max(len - gap, 0).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/>`;
+      offset += len;
+      return arc;
+    }).join('');
+    const donutHtml = `
+      <section class="section rv" style="--i:${i++}">
+        <div class="sec-head"><h2>Money mix</h2><span class="aside">${inr(st.income)} take-home</span></div>
+        <div class="pane chart-card donut-card">
+          <svg class="donut-svg" viewBox="0 0 128 128" role="img" aria-label="Money mix: Needs ${inr(nSpent)}, Wants ${inr(wSpent)}, ${st.onTrack < 0 ? `Over by ${inr(-st.onTrack)}` : `Saving ${inr(saveAmt)}`}">
+            <circle class="d-track" cx="64" cy="64" r="${R}"/>
+            <g transform="rotate(-90 64 64)">${arcs}</g>
+            <text class="d-center-v" x="64" y="60" text-anchor="middle">${compactInr(st.spent)}</text>
+            <text class="d-center-k" x="64" y="76" text-anchor="middle">spent</text>
+          </svg>
+          <div class="donut-leg">
+            ${donutSegs.map(s => `<div class="d-row"><span class="d-lbl"><i class="${s.sw}"></i>${s.label}</span><span class="d-val num"><b>${inr(s.val)}</b><small>${pct(s.val, st.income)}%</small></span></div>`).join('')}
+          </div>
+        </div>
+      </section>`;
+
+    // 2. Cumulative Daily Spend Pace Line/Area Graph
+    const dailyTotals = Array(totalDays + 1).fill(0);
+    st.es.forEach(e => { const d = +e.date.slice(8, 10); if (d >= 1 && d <= totalDays) dailyTotals[d] += e.amount; });
+    const cum = [];
+    let running = 0;
+    for (let d = 1; d <= daysElapsed; d++) { running += dailyTotals[d]; cum.push({ d, v: running }); }
+    const planBudget = Math.max(st.planned, 0);
+    const paceMax = Math.max(planBudget, running, 1000) * 1.1;
+    const W = 320, H = 156, pL = 44, pR = 12, pT = 14, pB = 26;
+    const xOf = d => pL + ((d - 1) / Math.max(totalDays - 1, 1)) * (W - pL - pR);
+    const yOf = v => pT + (1 - Math.min(v / paceMax, 1)) * (H - pT - pB);
+    const linePts = cum.map(p => `${xOf(p.d).toFixed(1)},${yOf(p.v).toFixed(1)}`).join(' ');
+    const areaPts = cum.length ? `${xOf(1).toFixed(1)},${(H - pB).toFixed(1)} ${linePts} ${xOf(daysElapsed).toFixed(1)},${(H - pB).toFixed(1)}` : '';
+    const expectedNow = planBudget * (daysElapsed / totalDays);
+    const paceOver = planBudget > 0 && running > expectedNow * 1.05;
+    const yTicks = [0, 0.5, 1].map(f => ({ y: yOf(paceMax * f), lbl: compactInr(paceMax * f) }));
+    const xTicks = [1, 10, 20, totalDays];
+    const paceChart = `
+      <section class="section rv" style="--i:${i++}">
+        <div class="sec-head"><h2>Spending pace</h2><span class="aside">${planBudget > 0 ? (paceOver ? 'ahead of budget' : 'within budget pace') : 'cumulative spend'}</span></div>
+        <div class="pane chart-card">
+          <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative spending pace: ${inr(running)} spent by day ${daysElapsed} of ${totalDays}${planBudget ? `, compared to ${inr(planBudget)} monthly plan` : ''}">
+            ${yTicks.map(t => `<line class="c-grid" x1="${pL}" y1="${t.y.toFixed(1)}" x2="${W - pR}" y2="${t.y.toFixed(1)}"/><text class="c-axis" x="${pL - 6}" y="${(t.y + 3.5).toFixed(1)}" text-anchor="end">${t.lbl}</text>`).join('')}
+            ${planBudget > 0 ? `<line class="c-guide" x1="${xOf(1).toFixed(1)}" y1="${yOf(0).toFixed(1)}" x2="${xOf(totalDays).toFixed(1)}" y2="${yOf(planBudget).toFixed(1)}"/>` : ''}
+            ${areaPts ? `<polygon class="c-area ${paceOver ? 'is-over' : ''}" points="${areaPts}"/>` : ''}
+            ${linePts ? `<polyline class="c-line ${paceOver ? 'is-over' : ''}" points="${linePts}"/>` : ''}
+            ${cum.length ? `<circle class="c-dot ${paceOver ? 'is-over' : ''}" cx="${xOf(daysElapsed).toFixed(1)}" cy="${yOf(running).toFixed(1)}" r="4"/>` : ''}
+            ${xTicks.map(d => `<text class="c-axis" x="${xOf(d).toFixed(1)}" y="${H - 6}" text-anchor="middle">${d === 1 ? 'Day 1' : d}</text>`).join('')}
+          </svg>
+          <div class="chart-leg">
+            <span><i class="${paceOver ? 'sw-over' : 'sw-save'}"></i>Actual (${inr(running)})</span>
+            ${planBudget > 0 ? `<span><i class="sw-dash"></i>Plan pace (${inr(planBudget)})</span>` : ''}
+          </div>
         </div>
       </section>`;
 
     // Snapshot facts
     const biggest = st.es.reduce((a, b) => (!a || b.amount > a.amount ? b : a), null);
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const byDow = [0, 0, 0, 0, 0, 0, 0];
     st.es.forEach(e => { byDow[new Date(e.date + 'T00:00:00').getDay()] += e.amount; });
     let peakDow = -1, peakAmt = 0;
@@ -774,6 +840,32 @@
         <div class="fact"><span class="k">Biggest spend</span><span class="v">${biggest ? inrX(biggest.amount) : '—'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'no spends yet'}</span></div>
         <div class="fact"><span class="k">Heaviest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : '—'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} total` : 'no spends yet'}</span></div>
       </div>`;
+
+    // 3. Spending by Day of Week Vertical Column Chart
+    const dowMax = Math.max(peakAmt, 1);
+    const dW = 320, dH = 136, dTop = 22, dBot = 24, dPlotH = dH - dTop - dBot;
+    const dowCols = byDow.map((v, idx) => {
+      const slot = dW / 7;
+      const bw = 22;
+      const x = idx * slot + (slot - bw) / 2;
+      const bh = v > 0 ? Math.max((v / dowMax) * dPlotH, 4) : 2;
+      const y = dTop + (dPlotH - bh);
+      const isPeak = idx === peakDow && v > 0;
+      return `
+        ${v > 0 ? `<text class="c-val ${isPeak ? 'is-peak' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle">${compactInr(v)}</text>` : ''}
+        <rect class="c-col ${v === 0 ? 'is-zero' : isPeak ? 'is-peak' : ''}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" rx="5"/>
+        <text class="c-axis" x="${(x + bw / 2).toFixed(1)}" y="${dH - 6}" text-anchor="middle">${dayShort[idx]}</text>`;
+    }).join('');
+    const dowChart = `
+      <section class="section rv" style="--i:${i++}">
+        <div class="sec-head"><h2>By day of week</h2><span class="aside">${peakDow >= 0 ? `peaks on ${dayNames[peakDow]}` : 'no spends yet'}</span></div>
+        <div class="pane chart-card">
+          <svg class="chart-svg" viewBox="0 0 ${dW} ${dH}" role="img" aria-label="Spending by day of week${peakDow >= 0 ? `, highest on ${dayNames[peakDow]} at ${inr(peakAmt)}` : ''}">
+            <line class="c-grid" x1="6" y1="${dTop + dPlotH}" x2="${dW - 6}" y2="${dTop + dPlotH}"/>
+            ${dowCols}
+          </svg>
+        </div>
+      </section>`;
 
     // Top spending categories (tappable to jump to filtered Activity)
     const catList = S.items.map(it => ({ id: it.id, name: it.name, spent: st.by[it.id] || 0, planned: it.planned }))
@@ -794,24 +886,40 @@
         }).join('')}</div>`
       : `<div class="list"><div class="empty-state"><strong>No spending insights yet</strong>Log spends in ${mName(viewMonth)} to see your top categories and habits.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
 
-    // 6-month trend (ending at viewMonth)
+    // 4. 6-Month Spent vs. Saved Grouped Bar Graph
     const trendStart = Math.max(mIdx(firstMonth()), mIdx(viewMonth) - 5);
     const trendMonths = [];
-    for (let k = mIdx(viewMonth); k >= trendStart; k--) trendMonths.push(mKey(k));
+    for (let k = trendStart; k <= mIdx(viewMonth); k++) trendMonths.push(mKey(k));
     const trendRows = trendMonths.map(m => { const s = stats(m); return { m, spent: s.spent, saved: s.onTrack, income: s.income }; });
     const maxBar = Math.max(1, ...trendRows.map(r => Math.max(r.spent, Math.abs(r.saved))));
     const avgTrendSpend = sum(trendRows, r => r.spent) / Math.max(trendRows.length, 1);
     const avgTrendSave = sum(trendRows, r => r.saved) / Math.max(trendRows.length, 1);
-    const trendHtml = `<div class="list trend-list">${trendRows.map(r => `
-      <div class="trow">
-        <span class="tm">${mName(r.m).slice(0, 3)}${r.m.slice(0, 4) !== thisMonth().slice(0, 4) ? ` ${r.m.slice(2, 4)}` : ''}</span>
-        <div class="tbars">
-          <span class="bar"><i style="--w:${r.spent / maxBar * 100}%"></i></span>
-          <span class="bar ${r.saved < 0 ? 'is-over' : 'is-done'}"><i style="--w:${Math.abs(r.saved) / maxBar * 100}%"></i></span>
+    const tW = 320, tH = 158, tL = 44, tR = 10, tT = 16, tB = 26, tPlotH = tH - tT - tB;
+    const tPlotW = tW - tL - tR;
+    const tSlot = tPlotW / Math.max(trendRows.length, 1);
+    const tBw = Math.min(16, Math.max(8, (tSlot - 14) / 2));
+    const tTicks = [0, 0.5, 1].map(f => ({ y: tT + (1 - f) * tPlotH, lbl: compactInr(maxBar * f) }));
+    const tBars = trendRows.map((r, idx) => {
+      const cx = tL + idx * tSlot + tSlot / 2;
+      const sh = r.spent > 0 ? Math.max((r.spent / maxBar) * tPlotH, 3) : 2;
+      const vh = Math.abs(r.saved) > 0 ? Math.max((Math.abs(r.saved) / maxBar) * tPlotH, 3) : 2;
+      const lbl = mName(r.m).slice(0, 3) + (r.m.slice(0, 4) !== thisMonth().slice(0, 4) ? ` '${r.m.slice(2, 4)}` : '');
+      return `
+        <rect class="c-col ${r.spent === 0 ? 'is-zero' : ''}" x="${(cx - tBw - 1.5).toFixed(1)}" y="${(tT + tPlotH - sh).toFixed(1)}" width="${tBw}" height="${sh.toFixed(1)}" rx="4"/>
+        <rect class="c-col ${r.saved < 0 ? 'is-over' : 'is-save'}" x="${(cx + 1.5).toFixed(1)}" y="${(tT + tPlotH - vh).toFixed(1)}" width="${tBw}" height="${vh.toFixed(1)}" rx="4"/>
+        <text class="c-axis" x="${cx.toFixed(1)}" y="${tH - 6}" text-anchor="middle">${lbl}</text>`;
+    }).join('');
+    const trendHtml = `
+      <div class="pane chart-card">
+        <svg class="chart-svg" viewBox="0 0 ${tW} ${tH}" role="img" aria-label="Monthly spent versus saved trend across ${plural(trendRows.length, 'month')}">
+          ${tTicks.map(t => `<line class="c-grid" x1="${tL}" y1="${t.y.toFixed(1)}" x2="${tW - tR}" y2="${t.y.toFixed(1)}"/><text class="c-axis" x="${tL - 6}" y="${(t.y + 3.5).toFixed(1)}" text-anchor="end">${t.lbl}</text>`).join('')}
+          ${tBars}
+        </svg>
+        <div class="chart-leg">
+          <span><i class="sw-spent"></i>Avg spent ${inr(avgTrendSpend)}</span>
+          <span><i class="sw-save"></i>Avg saved ${inr(avgTrendSave)}</span>
         </div>
-        <span class="tnums num"><b>${inr(r.spent)}</b><small class="${r.saved < 0 ? 'over-t' : 'good-t'}">${r.saved < 0 ? `${inr(r.saved)}` : `+${inr(r.saved)}`}</small></span>
-      </div>`).join('')}</div>
-      <p class="trend-foot">Avg ${inr(avgTrendSpend)} spent and ${inr(avgTrendSave)} saved across ${plural(trendRows.length, 'month')}.</p>`;
+      </div>`;
 
     // Rule-based watchouts & highlights
     const notes = [];
@@ -842,7 +950,7 @@
 
     return `
       <header class="top rv"><div><h1>Insights</h1><p>${monthLabel(viewMonth)}</p></div>${stepper()}</header>
-      ${hero}${facts}${notesHtml}
+      ${hero}${donutHtml}${paceChart}${facts}${notesHtml}${dowChart}
       <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Top categories</h2><span class="aside">${catList.length ? 'tap to inspect' : ''}</span></div>${topCats}</section>
       <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Monthly trend</h2><span class="aside">spent vs saved</span></div>${trendHtml}</section>`;
   }
