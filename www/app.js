@@ -17,14 +17,20 @@
   const addMonths = (k, n) => mKey(mIdx(k) + n);
   const mName = k => MONTHS[+k.slice(5) - 1];
   const monthLabel = k => `${mName(k)} ${k.slice(0, 4)}`;
-  const monthShort = k => (typeof k === 'string' && /^\d{4}-\d{2}$/.test(k)) ? `${mName(k).slice(0, 3)} ${k.slice(0, 4)}` : 'far off';
+  const isMonth = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+  const isDay = v => {
+    if (typeof v !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) return false;
+    const [y, m, d] = v.split('-').map(Number);
+    return d <= new Date(y, m, 0).getDate();
+  };
+  const monthShort = k => isMonth(k) ? `${mName(k).slice(0, 3)} ${k.slice(0, 4)}` : 'far off';
   const daysInMonth = k => new Date(+k.slice(0, 4), +k.slice(5), 0).getDate();
   const shortDate = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const relDay = iso => iso === todayISO() ? 'Today' : iso === daysAgoISO(1) ? 'Yesterday'
     : new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-  const inr = n => (n < 0 ? '-' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
+  const inr = n => { const a = Math.round(Math.abs(n)); return (n < 0 && a > 0 ? '-' : '') + '₹' + a.toLocaleString('en-IN'); };
   // Exact amounts keep paise when there are any, for spends the user typed.
-  const inrX = n => { const a = Math.round(Math.abs(n) * 100) / 100; return (n < 0 ? '-' : '') + '₹' + a.toLocaleString('en-IN', { minimumFractionDigits: a % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
+  const inrX = n => { const a = Math.round(Math.abs(n) * 100) / 100; return (n < 0 && a > 0 ? '-' : '') + '₹' + a.toLocaleString('en-IN', { minimumFractionDigits: a % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
   const lakhWords = n => n >= 1e7 ? `${+(n / 1e7).toFixed(2)} crore` : n >= 1e5 ? `${+(n / 1e5).toFixed(2)} lakh` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)} thousand` : '';
   const big = n => { const a = Math.abs(n), sg = n < 0 ? '-' : ''; if (a >= 99995 * 100) return `${sg}₹${+(a / 1e7).toFixed(2)} Cr`; if (a >= 99999.5) return `${sg}₹${+(a / 1e5).toFixed(2)}L`; return inr(n); };
   const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
@@ -108,8 +114,6 @@
 
   const numOr = (v, d) => (typeof v === 'number' && Number.isFinite(v)) ? v : d;
   const clampN = (v, lo, hi, d) => Math.min(Math.max(numOr(v, d), lo), hi);
-  const isMonth = v => typeof v === 'string' && /^\d{4}-\d{2}$/.test(v);
-  const isDay = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
   // Repairs anything missing or out of range so a bad file can never break a screen.
   function normalize(s) {
     s.created = isMonth(s.created) ? s.created : thisMonth();
@@ -236,10 +240,10 @@
     for (const g of S.goals) {
       if (g.monthly > 0) { res[g.id] = { rate: g.monthly, basis: `the ${inr(g.monthly)} a month you set` }; pool -= g.monthly; continue; }
       if (fundOf(g) >= cashNeed(g)) { res[g.id] = { rate: 0, basis: '' }; continue; }
-      const past = g.moves.filter(m => m.month <= now && m.amount > 0);
+      const past = g.moves.filter(m => m.month < now && m.amount > 0);
       if (past.length) {
         const first = past.map(m => m.month).sort()[0];
-        const avg = sum(past, m => m.amount) / (mIdx(now) - mIdx(first) + 1);
+        const avg = sum(past, m => m.amount) / (mIdx(now) - mIdx(first));
         if (avg > 0) { res[g.id] = { rate: avg, basis: `your average of ${inr(avg)} a month since ${monthShort(first)}` }; pool -= avg; continue; }
       }
       auto.push(g);
@@ -331,8 +335,10 @@
     const shortfall = Math.max(-st.onTrack, 0);
     const scale = Math.max(inc, st.spent + st.left);
     const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
-    const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, saving ${inr(saveAmt)}">
-      ${seg('spent', Math.min(st.spent, scale))}${seg('planned', st.left)}${seg('save', saveAmt)}${shortfall ? seg('over', 0) : ''}</div>`;
+    const spentIn = shortfall ? Math.min(st.spent, inc) : Math.min(st.spent, scale);
+    const planIn = shortfall ? Math.max(inc - spentIn, 0) : st.left;
+    const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, ${shortfall ? `over by ${inr(shortfall)}` : `saving ${inr(saveAmt)}`}">
+      ${seg('spent', spentIn)}${seg('planned', planIn)}${seg('save', saveAmt)}${shortfall ? seg('over', shortfall) : ''}</div>`;
 
     const hero = `
       <section class="hero rv" style="--i:${i++}">
@@ -351,7 +357,8 @@
 
     let callout = '';
     if (isNow) {
-      callout = `<div class="callout rv" style="--i:${i++}"><span class="k">You can spend about</span><strong>${inr(st.varLeft / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(st.varLeft)}</b>left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
+      const spendable = st.onTrack < 0 ? Math.max(st.varLeft + st.onTrack, 0) : st.varLeft;
+      callout = `<div class="callout rv" style="--i:${i++}"><span class="k">You can spend about</span><strong>${inr(spendable / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(spendable)}</b> left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
       if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}. It comes out of what you save.</p></div>`;
     } else if (st.overBy > 0) {
       callout = `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> went over budget in ${mName(viewMonth)}${st.other ? `, including ${inr(st.other)} not in your plan` : ''}.</p></div>`;
@@ -818,17 +825,18 @@
     sheet.setAttribute('aria-hidden', 'false');
     sheet.inert = false; $('.app').inert = true; $('.tabbar').inert = true; $('.fab').inert = true;
     setTimeout(() => { const p = $('.sheet-panel'); if (p) p.focus({ preventScroll: true }); }, 60);
-    if (!wasOpen) history.pushState({ sheet: 1 }, '');
+    if (!wasOpen) { closingPop = false; history.pushState({ sheet: 1 }, ''); }
   }
+  let closingPop = false;
   function closeSheet(fromPop) {
     if (!sheet.classList.contains('open')) return;
     sheet.classList.remove('open');
     sheet.setAttribute('aria-hidden', 'true');
     if (document.activeElement) document.activeElement.blur();
     sheet.inert = true; $('.app').inert = false; $('.tabbar').inert = false; $('.fab').inert = false;
-    if (!fromPop && history.state && history.state.sheet) history.back();
+    if (!fromPop && history.state && history.state.sheet) { closingPop = true; history.back(); }
   }
-  window.addEventListener('popstate', () => closeSheet(true));
+  window.addEventListener('popstate', () => { if (closingPop) { closingPop = false; return; } closeSheet(true); });
 
   $('#sheetForm').addEventListener('submit', e => {
     e.preventDefault();
@@ -837,7 +845,7 @@
     const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date > todayISO() ? todayISO() : sh.date;
     const existing = sh.editing && S.entries.find(x => x.id === sh.editing);
     const before = JSON.stringify(S);
-    if (existing) Object.assign(existing, { itemId, amount, note, date });
+    if (existing) { Object.assign(existing, { itemId, amount, note, date }); delete existing.via; }
     else S.entries.push({ id: uid(), itemId, amount, note, date, at: Date.now() });
     save();
     haptic('MEDIUM');
@@ -1001,7 +1009,7 @@
     'backup-now': async t => {
       if (!NB) return;
       t.disabled = true; t.textContent = 'Backing up...';
-      try { const r = await NB.backupNow({ json: JSON.stringify(S), force: true }); haptic('MEDIUM'); toast(r && r.skipped ? 'Already backed up, nothing changed' : 'Saved to Documents/Nest'); loadBackupStatus(); }
+      try { const r = await NB.backupNow({ json: JSON.stringify(S), force: false }); haptic('MEDIUM'); toast(r && r.skipped ? 'Already backed up, nothing changed' : 'Saved to Documents/Nest'); loadBackupStatus(); }
       catch (e) { toast('Backup failed. Try again.'); }
       t.disabled = false; t.textContent = 'Back up now';
     },
@@ -1040,7 +1048,12 @@
     'copy-backup': async () => {
       const text = JSON.stringify(S);
       try { await navigator.clipboard.writeText(text); toast('Backup copied. Paste it somewhere safe.'); }
-      catch (e) { const ta = $('#backupText'); ta.value = text; ta.select(); try { document.execCommand('copy'); toast('Backup copied'); } catch (_) { toast('Select the text and copy it'); } }
+      catch (e) {
+        const ta = $('#backupText'), det = ta && ta.closest('details');
+        if (det) det.open = true;
+        if (ta) { ta.value = text; ta.focus(); ta.select(); }
+        try { if (document.execCommand('copy')) toast('Backup copied'); else toast('Select the text and copy it'); } catch (_) { toast('Select the text and copy it'); }
+      }
     },
     restore: () => {
       const raw = $('#backupText').value.trim();
@@ -1071,7 +1084,6 @@
     // Any typed edit ends the chance to undo the last action, so Undo never wipes it.
     if (undoFn && !el.closest('#sheet')) { undoFn = null; clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
     if ('words' in d) { const h = el.parentElement.querySelector('.words'); const n = toNum(el.value); if (h) h.textContent = n >= 1000 ? `= ₹${lakhWords(n)}` : ''; }
-    if (el.type === 'number' && el.value === '' && (d.g || d.item || 'income' in d || d.move)) return;   // wait for a value
     if (d.g && d.gid) {
       const g = goalOf(d.gid); if (!g) return;
       const k = d.g;
@@ -1169,7 +1181,6 @@
   // If the scheduled backup was skipped (battery savers often do this), catch up when the app opens.
   function autoBackup() {
     if (!NB || !nativeReady || fellBack) return;
-    if (!S.entries.length && !S.goals.length) return;
     NB.status().then(r => {
       if (r && r.last && Date.now() - r.last < 13 * 3600e3) return;
       return NB.backupNow({ json: JSON.stringify(S) }).then(() => { if (view === 'plan') loadBackupStatus(); });

@@ -10,7 +10,7 @@ Updates install over the old version and keep your data, because every build is 
 
 ## Where data lives
 
-Only on the phone, in the app's own storage. Use **Budget > Backup > Copy backup** now and then and keep the text somewhere safe.
+Only on the phone, in the app's own storage. Use **Plan > Backup > Copy backup** now and then and keep the text somewhere safe.
 
 ## Work on it
 
