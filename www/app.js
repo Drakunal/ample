@@ -252,12 +252,14 @@
       <section class="day reveal" style="--i:${i++}">
         <h3>${dayLabel(d)}</h3>
         ${days[d].map(e => `<div class="entry">
-          <div class="entry-text">${esc(itemName(e.itemId))}${e.note ? `<span>${esc(e.note)}</span>` : ''}</div>
-          <span class="num">${inr(e.amount)}</span>
+          <button class="entry-btn" data-act="edit-entry" data-id="${e.id}" aria-label="Edit this spend">
+            <span class="entry-text">${esc(itemName(e.itemId))}${e.note ? `<span>${esc(e.note)}</span>` : ''}</span>
+            <span class="num">${inr(e.amount)}</span>
+          </button>
           <button class="x" data-act="del-entry" data-id="${e.id}" aria-label="Delete">Delete</button>
         </div>`).join('')}
       </section>`).join('') : `<p class="empty reveal">Nothing logged in ${monthLabel(viewMonth)} yet.</p>`;
-    return monthHead(`Log`, `${monthLabel(viewMonth)}, ${st.es.length === 1 ? '1 entry' : `${st.es.length} entries`}, ${inr(st.spent)} in all`) + body;
+    return monthHead(`Log`, `Tap a spend to edit it. ${monthLabel(viewMonth)}, ${st.es.length === 1 ? '1 entry' : `${st.es.length} entries`}, ${inr(st.spent)} in all`) + body;
   }
 
   function houseOut() {
@@ -308,10 +310,10 @@
         </div>
       </section>
       <section class="group reveal" style="--i:3">
-        <div class="group-head"><h2>Moved into the fund</h2><span class="num">${inr(S.fund.moves.reduce((a, m) => a + m.amount, 0))}</span></div>
-        ${moves.length ? moves.map(m => `<div class="entry">
-          <div class="entry-text">${monthLabel(m.month)}<span>moved ${dayLabel(m.date)}</span></div>
-          <span class="num">${inr(m.amount)}</span>
+        <div class="group-head"><h2>Moved into the fund</h2><span class="num" id="movesTotal">${inr(S.fund.moves.reduce((a, m) => a + m.amount, 0))}</span></div>
+        ${moves.length ? moves.map(m => `<div class="move-row">
+          <label class="field"><span>Saved in</span><input type="month" value="${m.month}" data-move="${m.id}" data-k="month"></label>
+          <label class="field"><span>Amount (₹)</span><input type="number" inputmode="numeric" min="0" value="${m.amount}" data-move="${m.id}" data-k="amount"></label>
           <button class="x" data-act="del-move" data-id="${m.id}">Delete</button>
         </div>`).join('') : `<p class="empty">Nothing moved yet. Use the house fund box at the bottom of the Month page.</p>`}
       </section>`;
@@ -340,6 +342,7 @@
         ${items.map(it => `<div class="edit-row">
           <input type="text" value="${esc(it.name)}" data-item="${it.id}" data-k="name" aria-label="Name">
           <input type="number" inputmode="numeric" min="0" value="${it.planned}" data-item="${it.id}" data-k="planned" aria-label="Monthly amount for ${esc(it.name)}">
+          <select data-item="${it.id}" data-k="group" aria-label="Group for ${esc(it.name)}"><option value="needs" ${it.group === 'needs' ? 'selected' : ''}>Need</option><option value="wants" ${it.group === 'wants' ? 'selected' : ''}>Want</option></select>
           <label class="fixed-toggle"><input type="checkbox" ${it.fixed ? 'checked' : ''} data-item="${it.id}" data-k="fixed">Fixed</label>
           <button class="x" data-act="del-item" data-id="${it.id}" aria-label="Remove ${esc(it.name)}">Remove</button>
         </div>`).join('')}
@@ -347,10 +350,16 @@
       </section>`;
     };
     return `
-      <header class="view-head reveal"><div><h1>Budget</h1><p>Your monthly plan. Fixed lines get a one-tap Pay button on the Month page.</p></div></header>
+      <header class="view-head reveal"><div><h1>Budget</h1><p>Your monthly plan. Every field here can be changed. Fixed lines get a one-tap Pay button on the Month page.</p></div></header>
       <section class="panel reveal" style="--i:1">
-        <label class="field"><span>Monthly take-home (₹), from ${monthLabel(thisMonth())} on</span>
-          <input type="number" inputmode="numeric" min="0" data-income value="${incomeFor(thisMonth())}"></label>
+        <h2>Take-home</h2>
+        <p>Add a line when your salary changes. Each amount applies from its month until the next line.</p>
+        ${[...S.incomes].sort((a, b) => a.from.localeCompare(b.from)).map((r, i) => `<div class="income-row">
+          <label class="field"><span>From</span><input type="month" value="${r.from}" data-income="${i}" data-k="from" data-from="${r.from}"></label>
+          <label class="field"><span>Monthly (₹)</span><input type="number" inputmode="numeric" min="0" value="${r.amount}" data-income="${i}" data-k="amount" data-from="${r.from}"></label>
+          ${S.incomes.length > 1 ? `<button class="x" data-act="del-income" data-from="${r.from}">Remove</button>` : '<span></span>'}
+        </div>`).join('')}
+        <button class="link" data-act="add-income">Add a salary change</button>
         <div id="budgetTotals">${budgetTotals()}</div>
       </section>
       ${group('needs', 'Needs', 2)}
@@ -443,7 +452,9 @@
 
   /* ================= sheet ================= */
   const sheet = $('#sheet');
-  function openSheet(itemId) {
+  let editingId = null;
+  function openSheet(itemId, entry) {
+    editingId = entry ? entry.id : null;
     const sel = $('#fItem');
     const opt = g => S.items.filter(i => i.group === g).map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
     sel.innerHTML = `<optgroup label="Needs">${opt('needs')}</optgroup><optgroup label="Wants">${opt('wants')}</optgroup><option value="other">Other, not in the plan</option>`;
@@ -451,8 +462,11 @@
     const t = todayISO();
     $('#fDate').value = viewMonth === thisMonth() ? t : `${viewMonth}-01`;
     $('#fDate').max = t;
-    $('#fAmount').value = '';
-    $('#fNote').value = '';
+    $('#fAmount').value = entry ? entry.amount : '';
+    $('#fNote').value = entry ? entry.note || '' : '';
+    if (entry) { sel.value = S.items.some(i => i.id === entry.itemId) ? entry.itemId : 'other'; $('#fDate').value = entry.date; }
+    $('#sheetTitle').textContent = entry ? 'Edit spend' : 'Add spend';
+    $('#fDelete').hidden = !entry;
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
     setTimeout(() => $('#fAmount').focus(), 80);
@@ -468,12 +482,15 @@
     const date = $('#fDate').value;
     if (amount <= 0) { $('#fAmount').focus(); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { $('#fDate').focus(); return; }
-    S.entries.push({ id: uid(), itemId: $('#fItem').value, amount, note: $('#fNote').value.trim(), date, at: Date.now() });
+    const itemId = $('#fItem').value, note = $('#fNote').value.trim();
+    const existing = editingId && S.entries.find(x => x.id === editingId);
+    if (existing) Object.assign(existing, { itemId, amount, note, date });
+    else S.entries.push({ id: uid(), itemId, amount, note, date, at: Date.now() });
     save();
     closeSheet();
     viewMonth = date.slice(0, 7);
     render();
-    toast(`${inr(amount)} added to ${itemName($('#fItem').value)}`);
+    toast(existing ? 'Spend updated' : `${inr(amount)} added to ${itemName(itemId)}`);
   });
 
   /* ================= toast with undo ================= */
@@ -502,6 +519,15 @@
     next: () => { if (viewMonth < thisMonth()) { viewMonth = addMonths(viewMonth, 1); render(true); } },
     add: t => openSheet(t.dataset.item),
     'sheet-close': closeSheet,
+    'edit-entry': t => { const e = S.entries.find(x => x.id === t.dataset.id); if (e) openSheet(e.itemId, e); },
+    'sheet-delete': () => { const id = editingId; closeSheet(); if (id) withUndo('Spend deleted', () => { S.entries = S.entries.filter(e => e.id !== id); }); },
+    'add-income': () => {
+      let from = thisMonth();
+      while (S.incomes.some(r => r.from === from)) from = addMonths(from, 1);
+      S.incomes.push({ from, amount: incomeFor(from) });
+      save(); render();
+    },
+    'del-income': t => withUndo('Salary line removed', () => { S.incomes = S.incomes.filter(r => r.from !== t.dataset.from); }),
     pay: t => {
       const it = S.items.find(i => i.id === t.dataset.item);
       if (!it) return;
@@ -570,15 +596,31 @@
       S.fund.start = Math.max(toNum(el.value), 0);
       save(); $('#houseOut').innerHTML = houseOut(); runCounters($('#houseOut')); renderSide();
     } else if ('income' in el.dataset) {
-      const amount = Math.max(toNum(el.value), 0), from = thisMonth();
-      S.incomes = S.incomes.filter(r => r.from !== from).concat({ from, amount });
+      const row = S.incomes.find(r => r.from === el.dataset.from);
+      if (!row) return;
+      if (el.dataset.k === 'amount') row.amount = Math.max(toNum(el.value), 0);
+      else {
+        if (!/^\d{4}-\d{2}$/.test(el.value) || S.incomes.some(r => r !== row && r.from === el.value)) return;
+        row.from = el.value;
+        el.closest('.income-row').querySelectorAll('[data-from]').forEach(x => { x.dataset.from = el.value; });
+      }
       save(); $('#budgetTotals').innerHTML = budgetTotals(); renderSide();
+    } else if (el.dataset.move) {
+      const m = S.fund.moves.find(x => x.id === el.dataset.move);
+      if (!m) return;
+      if (el.dataset.k === 'amount') m.amount = Math.max(toNum(el.value), 0);
+      else if (/^\d{4}-\d{2}$/.test(el.value)) m.month = el.value; else return;
+      save();
+      $('#houseOut').innerHTML = houseOut(); runCounters($('#houseOut'));
+      $('#movesTotal').textContent = inr(S.fund.moves.reduce((a, x) => a + x.amount, 0));
+      renderSide();
     } else if (el.dataset.item && el.dataset.k) {
       const it = S.items.find(i => i.id === el.dataset.item);
       if (!it) return;
       if (el.dataset.k === 'name') it.name = el.value.trim() || 'Untitled';
       else if (el.dataset.k === 'planned') it.planned = Math.max(toNum(el.value), 0);
       else if (el.dataset.k === 'fixed') it.fixed = el.checked;
+      else if (el.dataset.k === 'group') { it.group = el.value === 'wants' ? 'wants' : 'needs'; save(); render(); return; }
       save();
       $('#budgetTotals').innerHTML = budgetTotals();
       const gt = document.querySelector(`[data-gtotal="${it.group}"]`);
@@ -589,6 +631,14 @@
 
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet.classList.contains('open')) closeSheet(); });
 
+  // Shortcuts (long-press icon, Quick Settings tile) open nest://add.
+  function handleLink(url) {
+    if (!url || !/add/.test(url)) return;
+    view = 'month'; viewMonth = thisMonth(); render(true);
+    setTimeout(() => openSheet(), 120);
+  }
+  if (location.hash === '#add') setTimeout(() => handleLink('add'), 300);
+
   // Android back button (Capacitor). Close the sheet, then go to Month, then leave.
   const Cap = window.Capacitor;
   if (Cap && Cap.Plugins && Cap.Plugins.App) {
@@ -597,6 +647,8 @@
       else if (view !== 'month') { view = 'month'; render(true); }
       else Cap.Plugins.App.exitApp();
     });
+    Cap.Plugins.App.addListener('appUrlOpen', e => handleLink(e && e.url));
+    Cap.Plugins.App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
     // Re-check the month when the app comes back to the foreground, in case a month rolled over.
     Cap.Plugins.App.addListener('resume', () => render());
   }

@@ -4,4 +4,7 @@
     <string name="title_activity_main">Nest</string>
     <string name="package_name">com.drakunal.nest</string>
     <string name="custom_url_scheme">com.drakunal.nest</string>
+    <string name="shortcut_add_short">Add spend</string>
+    <string name="shortcut_add_long">Add a spend</string>
+    <string name="tile_label">Add spend</string>
 </resources>

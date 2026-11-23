@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#F5F5F2" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)">
   <title>Nest</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
   <div class="app">
@@ -49,12 +49,15 @@
           <input id="fNote" type="text" maxlength="80" placeholder="Optional">
         </label>
       </div>
-      <button type="submit" class="primary wide">Save</button>
+      <div class="sheet-actions">
+        <button type="button" class="secondary danger" id="fDelete" data-act="sheet-delete" hidden>Delete</button>
+        <button type="submit" class="primary grow">Save</button>
+      </div>
     </form>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

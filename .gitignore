@@ -4,3 +4,4 @@ node_modules/
 
 # Signing key stays local; CI gets it from repository secrets
 android/keystore/
+dist/
