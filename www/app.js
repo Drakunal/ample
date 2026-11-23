@@ -40,10 +40,29 @@
 
   /* ================= state ================= */
   const DEFAULT_PRICE = 7500000;
+  const KINDS = {
+    house: { label: 'House', loan: true, downPct: 20, feesPct: 7, feesLabel: 'Stamp duty and registration', price: 7500000, rate: 8.5, years: 20, months: 36 },
+    car: { label: 'Car', loan: true, downPct: 20, feesPct: 10, feesLabel: 'Registration and insurance', price: 1000000, rate: 9, years: 5, months: 18 },
+    trip: { label: 'Trip', price: 150000, months: 8 },
+    emergency: { label: 'Emergency fund', price: 500000, months: 12 },
+    gadget: { label: 'Gadget', price: 100000, months: 6 },
+    education: { label: 'Education', price: 1500000, months: 36 },
+    wedding: { label: 'Wedding', price: 1500000, months: 24 },
+    other: { label: 'Something else', price: 200000, months: 12 },
+  };
+  const kindLabel = k => (KINDS[k] || KINDS.other).label;
+  const newGoal = (kind, name, price, by) => {
+    const k = KINDS[kind] || KINDS.other;
+    return {
+      id: uid(), name: name || k.label, kind, price, by, start: 0, moves: [], monthly: 0,
+      loan: !!k.loan, downPct: k.downPct ?? 20, feesPct: k.feesPct ?? 0,
+      feesLabel: k.feesLabel || 'One-time extra costs', rate: k.rate ?? 9, years: k.years ?? 5,
+    };
+  };
   const defaults = () => {
     const it = (name, group, planned, fixed) => ({ id: uid(), name, group, planned, fixed });
     return {
-      version: 1,
+      version: 2,
       created: thisMonth(),
       incomes: [{ from: thisMonth(), amount: 140000 }],
       items: [
@@ -62,12 +81,25 @@
         it('Gifts', 'wants', 1000, false),
       ],
       entries: [],
-      fund: { start: 0, moves: [] },
-      goal: { price: DEFAULT_PRICE, downPct: 20, feesPct: 7, target: addMonths(thisMonth(), 36), rate: 8.5, years: 20 },
-      goalSet: false,
+      goals: [],
     };
   };
-  const valid = s => s && s.version === 1 && Array.isArray(s.items) && Array.isArray(s.entries) && s.fund && Array.isArray(s.fund.moves) && s.goal && Array.isArray(s.incomes);
+  const base = s => s && Array.isArray(s.items) && Array.isArray(s.entries) && Array.isArray(s.incomes);
+  const valid = s => base(s) && ((s.version === 1 && s.fund && Array.isArray(s.fund.moves) && s.goal) || (s.version === 2 && Array.isArray(s.goals)));
+  // Version 1 had a single house fund. It becomes a House goal if it was ever used.
+  function migrate(s) {
+    if (s.version === 1) {
+      const g = s.goal, f = s.fund;
+      const used = s.goalSet === true || f.start > 0 || f.moves.length > 0 || g.price !== DEFAULT_PRICE;
+      s.goals = [];
+      if (used) s.goals.push(Object.assign(newGoal('house', 'House', g.price, g.target), {
+        start: f.start || 0, moves: f.moves || [], downPct: g.downPct, feesPct: g.feesPct, rate: g.rate, years: g.years,
+      }));
+      delete s.goal; delete s.fund; delete s.goalSet;
+      s.version = 2;
+    }
+    return s;
+  }
 
   function load() {
     try {
@@ -75,15 +107,26 @@
       if (raw) {
         const s = JSON.parse(raw);
         if (valid(s)) {
-          if (typeof s.goalSet !== 'boolean') s.goalSet = s.goal.price !== DEFAULT_PRICE;
-          return s;
+          if (s.version === 1) { try { localStorage.setItem(KEY + '.pre-goals', raw); } catch (e) { /* best effort */ } }
+          return migrate(s);
         }
       }
     } catch (e) { /* fall back to defaults */ }
     return defaults();
   }
+
+  // On the phone, every save is also mirrored to a file that the twice-daily backup copies.
+  const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+  const NB = native ? (Cap.registerPlugin ? Cap.registerPlugin('NestBackup') : Cap.Plugins && Cap.Plugins.NestBackup) : null;
+  let mirrorT;
+  const mirror = () => {
+    if (!NB) return;
+    clearTimeout(mirrorT);
+    mirrorT = setTimeout(() => { try { NB.saveState({ json: JSON.stringify(S) }).catch(() => {}); } catch (e) { /* ignore */ } }, 700);
+  };
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save on this device'); }
+    mirror();
   }
 
   let S = load();
@@ -91,7 +134,10 @@
   let view = 'home';
   let viewMonth = thisMonth();
   let filter = 'all';
-  const open = { target: !S.goalSet, deposits: false };
+  const open = {};
+  let goalId = null;      // null: all goals, 'new': create form, else a goal id
+  let newKind = 'house';
+  let moveGoal = null;
 
   /* ================= maths ================= */
   const incomeFor = k => {
@@ -125,32 +171,35 @@
     return { es, by, other, spent, planned, committed, left, varLeft, overBy, groups, income, onTrack: income - committed };
   }
 
-  function house() {
-    const g = S.goal;
-    const down = g.price * g.downPct / 100;
+  const goalOf = id => S.goals.find(g => g.id === id);
+  function goalMath(g) {
     const fees = g.price * g.feesPct / 100;
+    const down = g.loan ? g.price * g.downPct / 100 : g.price;
     const need = down + fees;
-    const movedTotal = sum(S.fund.moves, m => m.amount);
-    const fund = S.fund.start + movedTotal;
+    const movedTotal = sum(g.moves, m => m.amount);
+    const fund = g.start + movedTotal;
     const remaining = Math.max(need - fund, 0);
     let rate, basis;
-    if (S.fund.moves.length) {
-      const ms = S.fund.moves.map(m => m.month).sort();
+    if (g.monthly > 0) { rate = g.monthly; basis = `the ${inr(rate)} a month you set`; }
+    else if (g.moves.length) {
+      const ms = g.moves.map(m => m.month).sort();
       rate = movedTotal / (mIdx(ms[ms.length - 1]) - mIdx(ms[0]) + 1);
       basis = `your average of ${inr(rate)} a month`;
     } else {
-      rate = incomeFor(thisMonth()) - plannedTotal();
-      basis = `your planned ${inr(rate)} a month`;
+      const n = Math.max(S.goals.length, 1);
+      rate = (incomeFor(thisMonth()) - plannedTotal()) / n;
+      basis = n > 1 ? `an equal share of your savings, ${inr(rate)} a month` : `your planned ${inr(rate)} a month`;
     }
     const monthsToGo = remaining === 0 ? 0 : rate > 0 ? Math.ceil(remaining / rate) : Infinity;
     const reach = Number.isFinite(monthsToGo) ? addMonths(thisMonth(), monthsToGo) : null;
-    const monthsLeft = Math.max(mIdx(g.target) - mIdx(thisMonth()), 0);
+    const monthsLeft = Math.max(mIdx(g.by) - mIdx(thisMonth()), 0);
     const needPerMonth = remaining / Math.max(monthsLeft, 1);
     const slack = Number.isFinite(monthsToGo) ? monthsLeft - monthsToGo : -Infinity;
-    const P = Math.max(g.price - down, 0), r = g.rate / 1200, n = Math.round(g.years * 12);
-    const emi = n > 0 ? (r > 0 ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n) : 0;
-    return { down, fees, need, fund, movedTotal, remaining, rate, basis, monthsToGo, reach, monthsLeft, needPerMonth, slack, loan: P, emi, interest: Math.max(emi * n - P, 0) };
+    const P = g.loan ? Math.max(g.price - down, 0) : 0, r = g.rate / 1200, n = Math.round(g.years * 12);
+    const emi = g.loan && n > 0 ? (r > 0 ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n) : 0;
+    return { down, fees, need, fund, movedTotal, remaining, rate, basis, monthsToGo, reach, monthsLeft, needPerMonth, slack, loan: P, emi };
   }
+  const allMoves = () => S.goals.flatMap(g => g.moves);
 
   /* ================= counters ================= */
   const shown = {};
@@ -179,7 +228,7 @@
   }
 
   /* ================= shared bits ================= */
-  const NAV = [['home', 'Home'], ['activity', 'Activity'], ['house', 'House'], ['plan', 'Plan']];
+  const NAV = [['home', 'Home'], ['activity', 'Activity'], ['goals', 'Goals'], ['plan', 'Plan']];
   function renderNav() {
     const idx = NAV.findIndex(([v]) => v === view);
     $$('[data-nav]').forEach(n => {
@@ -271,18 +320,29 @@
 
     const other = st.other > 0 ? sec('Unplanned', inr(st.other), `<button class="cat" data-act="nav" data-view="activity"><span class="name">Spends not in your plan</span><span class="left">${inr(st.other)}</span></button>`) : '';
 
-    // House fund nudge: last week of the month, or any past month
-    const moved = sum(S.fund.moves.filter(m => m.month === viewMonth), m => m.amount);
+    // Goal nudge: last week of the month, or any past month
+    const moved = sum(allMoves().filter(m => m.month === viewMonth), m => m.amount);
     const suggest = Math.max(st.onTrack - moved, 0);
     let fundBit = '';
     if ((!isNow || dLeft <= 7) && suggest > 0) {
-      fundBit = `<section class="nudge rv" style="--i:${i++}">
-        <h2>${moved ? 'Move the rest to the house fund' : `Move ${mName(viewMonth)}'s savings to the house fund`}</h2>
-        <p>${isNow ? 'The month is nearly done.' : 'This month is closed.'} On your numbers you saved about ${inr(suggest)}${moved ? ' more' : ''}.</p>
-        <div class="inline"><input id="moveAmt" type="number" inputmode="numeric" min="1" value="${Math.round(suggest)}" aria-label="Amount to move"><button class="primary" data-act="move">Move</button></div>
-      </section>`;
+      if (!S.goals.length) {
+        fundBit = `<section class="nudge rv" style="--i:${i++}">
+          <h2>Put ${mName(viewMonth)}'s savings toward something</h2>
+          <p>You saved about ${inr(suggest)}. Add a goal, like a house, a car or a trip, and track it here.</p>
+          <button class="primary" data-act="new-goal">Add a goal</button>
+        </section>`;
+      } else {
+        if (!goalOf(moveGoal)) moveGoal = S.goals[0].id;
+        const pick = S.goals.length > 1 ? `<div class="chips" style="margin-bottom:12px" role="radiogroup" aria-label="Goal">${S.goals.map(g => `<button class="chip" role="radio" aria-checked="${g.id === moveGoal}" data-act="pick-goal" data-gid="${g.id}">${esc(g.name)}</button>`).join('')}</div>` : '';
+        fundBit = `<section class="nudge rv" style="--i:${i++}">
+          <h2>${moved ? 'Move the rest to a goal' : `Move ${mName(viewMonth)}'s savings to ${S.goals.length > 1 ? 'a goal' : esc(S.goals[0].name)}`}</h2>
+          <p>${isNow ? 'The month is nearly done.' : 'This month is closed.'} On your numbers you saved about ${inr(suggest)}${moved ? ' more' : ''}.</p>
+          ${pick}
+          <div class="inline"><input id="moveAmt" type="number" inputmode="numeric" min="1" value="${Math.round(suggest)}" aria-label="Amount to move"><button class="primary" data-act="move">Move</button></div>
+        </section>`;
+      }
     } else if (moved > 0) {
-      fundBit = `<p class="moved-line rv" style="--i:${i++}"><b>${inr(moved)}</b> moved to the house fund from ${mName(viewMonth)}</p>`;
+      fundBit = `<p class="moved-line rv" style="--i:${i++}"><b>${inr(moved)}</b> moved to your goals from ${mName(viewMonth)}</p>`;
     }
 
     return `
@@ -326,58 +386,53 @@
       ${chips}${body}`;
   }
 
-  /* ================= HOUSE ================= */
-  function houseTop() {
-    const h = house(), g = S.goal;
-    let status, cls;
-    if (h.remaining === 0) { status = 'You have the full amount. Time to look at houses.'; cls = 'good-t'; }
-    else if (!h.reach) { status = 'With no savings each month, this never gets reached.'; cls = 'over-t'; }
-    else if (h.slack >= 0) { status = h.slack === 0 ? `Right on time for ${monthShort(g.target)}.` : `${dur(h.slack)} ahead of ${monthShort(g.target)}.`; cls = 'good-t'; }
-    else { status = `${dur(-h.slack)} behind ${monthShort(g.target)}. Save ${inr(h.needPerMonth)} a month to catch up.`; cls = 'over-t'; }
-    const emiShare = pct(h.emi, incomeFor(thisMonth()));
-    return `
-      <section class="fund rv" style="--i:1">
-        <span class="eyebrow">House fund</span>
-        <span class="big">${num(h.fund, 'f-fund', 'big')}</span>
-        <span class="sub">of ${big(h.need)} cash needed, ${pct(h.fund, h.need)}% there</span>
-        <div class="meter"><i style="--w:${Math.min(pct(h.fund, h.need), 100)}%"></i></div>
-        <p class="status ${cls}">${status}</p>
-      </section>
-      <div class="facts rv" style="--i:2">
-        <div class="fact"><span class="k">You get there</span><span class="v">${h.remaining === 0 ? 'Now' : h.reach ? monthShort(h.reach) : 'Never'}</span><span class="d">${h.reach && h.remaining ? `at ${h.basis}` : ''}</span></div>
-        <div class="fact"><span class="k">To hit ${monthShort(g.target)}</span><span class="v">${inr(h.needPerMonth)}</span><span class="d">a month from now on</span></div>
-        <div class="fact"><span class="k">Down payment</span><span class="v">${big(h.down)}</span><span class="d">${g.downPct}% of ${big(g.price)}</span></div>
-        <div class="fact"><span class="k">Stamp duty, registration</span><span class="v">${big(h.fees)}</span><span class="d">${g.feesPct}%, not covered by the loan</span></div>
-        <div class="fact"><span class="k">Home loan</span><span class="v">${big(h.loan)}</span><span class="d">${g.rate}% for ${plural(g.years, 'year')}</span></div>
-        <div class="fact"><span class="k">EMI</span><span class="v ${emiShare > 40 ? 'over-t' : ''}">${inr(h.emi)}</span><span class="d">${emiShare}% of take-home</span></div>
-      </div>`;
+  /* ================= GOALS ================= */
+  function goalStatus(g, m) {
+    if (m.remaining === 0) return ['You have the full amount.', 'good-t'];
+    if (!m.reach) return ['With nothing going in each month, this never gets reached.', 'over-t'];
+    if (m.slack >= 0) return [m.slack === 0 ? `Right on time for ${monthShort(g.by)}.` : `${dur(m.slack)} ahead of ${monthShort(g.by)}.`, 'good-t'];
+    return [`${dur(-m.slack)} behind ${monthShort(g.by)}. Save ${inr(m.needPerMonth)} a month to catch up.`, 'over-t'];
   }
 
-  function viewHouse() {
-    const g = S.goal;
-    const f = (key, label, type, attrs = '', hint = '') => `<label class="field"><span>${label}</span><input type="${type}" data-goal="${key}" value="${esc(g[key])}" ${attrs}>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
-    const targetForm = `<div class="form-grid">
-        ${f('price', 'House price (₹)', 'number', 'inputmode="numeric" min="0" step="100000" id="gPrice"', 'All-in, as quoted')}
-        ${f('target', 'Buy by', 'month')}
-        ${f('downPct', 'Down payment (%)', 'number', 'inputmode="decimal" min="0" max="100"', 'Banks need at least 10 to 25')}
-        ${f('feesPct', 'Stamp duty and registration (%)', 'number', 'inputmode="decimal" min="0" max="20" step="0.5"', 'About 6 to 7 in Karnataka')}
-        ${f('rate', 'Loan rate (% a year)', 'number', 'inputmode="decimal" min="0" max="20" step="0.05"')}
-        ${f('years', 'Loan tenure (years)', 'number', 'inputmode="numeric" min="1" max="30"')}
-        <label class="field"><span>Already saved for it (₹)</span><input type="number" inputmode="numeric" min="0" data-fundstart value="${S.fund.start}"></label>
-      </div>`;
+  function goalTop(g) {
+    const m = goalMath(g), [status, cls] = goalStatus(g, m);
+    const emiShare = pct(m.emi, incomeFor(thisMonth()));
+    const facts = [
+      ['You get there', m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'Never', m.reach && m.remaining ? `at ${m.basis}` : ''],
+      [`To hit ${monthShort(g.by)}`, inr(m.needPerMonth), 'a month from now on'],
+    ];
+    if (g.loan) {
+      facts.push(['Down payment', big(m.down), `${g.downPct}% of ${big(g.price)}`]);
+      if (m.fees) facts.push([esc(g.feesLabel), big(m.fees), `${g.feesPct}%, not covered by the loan`]);
+      facts.push(['Loan', big(m.loan), `${g.rate}% for ${plural(g.years, 'year')}`]);
+      facts.push(['EMI', `<span class="${emiShare > 40 ? 'over-t' : ''}">${inr(m.emi)}</span>`, `${emiShare}% of take-home`]);
+    } else {
+      facts.push(['Target', big(g.price), m.fees ? `plus ${big(m.fees)} for ${esc(g.feesLabel.toLowerCase())}` : 'paid in full, no loan']);
+      facts.push(['Saved so far', big(m.fund), `${pct(m.fund, m.need)}% of the way`]);
+    }
+    return `
+      <section class="fund rv" style="--i:1">
+        <span class="eyebrow">Saved for ${esc(g.name)}</span>
+        <span class="big">${num(m.fund, 'g-' + g.id, 'big')}</span>
+        <span class="sub">of ${big(m.need)}${g.loan ? ' cash needed' : ''}, ${pct(m.fund, m.need)}% there</span>
+        <div class="meter"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
+        <p class="status ${cls}">${status}</p>
+      </section>
+      <div class="facts rv" style="--i:2">${facts.map(([k, v, d]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span><span class="d">${d}</span></div>`).join('')}</div>`;
+  }
 
-    // Savings by month
-    const firsts = [S.created, ...S.entries.map(e => e.date.slice(0, 7)), ...S.fund.moves.map(m => m.month)].sort();
+  function monthsHtml() {
+    const firsts = [S.created, ...S.entries.map(e => e.date.slice(0, 7)), ...allMoves().map(m => m.month)].sort();
     const start = Math.max(mIdx(firsts[0]), mIdx(thisMonth()) - 11);
     const months = [];
     for (let k = mIdx(thisMonth()); k >= start; k--) months.push(mKey(k));
     const rows = months.map(m => {
       const st = stats(m), isNow = m === thisMonth();
       const saved = isNow ? st.onTrack : st.income - st.spent;
-      return { m, st, isNow, saved, moved: sum(S.fund.moves.filter(x => x.month === m), x => x.amount) };
+      return { m, st, isNow, saved, moved: sum(allMoves().filter(x => x.month === m), x => x.amount) };
     });
     const maxSaved = Math.max(1, ...rows.map(r => Math.abs(r.saved)));
-    const monthsHtml = `<div class="list months">${rows.map((r, i) => `
+    return `<div class="list months">${rows.map((r, i) => `
       <div class="mwrap">
         <button class="mrow" data-act="toggle-m" aria-expanded="false">
           <span>${mName(r.m).slice(0, 3)}${r.m.slice(0, 4) !== thisMonth().slice(0, 4) ? ` ${r.m.slice(2, 4)}` : ''}</span>
@@ -389,31 +444,83 @@
           <li>Needs spent<b>${inr(r.st.groups.needs)}</b></li>
           <li>Wants spent<b>${inr(r.st.groups.wants)}</b></li>
           ${r.st.other ? `<li>Unplanned<b>${inr(r.st.other)}</b></li>` : ''}
-          <li>Moved to the fund<b>${inr(r.moved)}</b></li>
+          <li>Moved to goals<b>${inr(r.moved)}</b></li>
         </ul></div></div>
       </div>`).join('')}</div>`;
+  }
 
-    const moves = [...S.fund.moves].sort((a, b) => b.month.localeCompare(a.month) || b.date.localeCompare(a.date));
+  function viewGoals() {
+    if (goalId === 'new') return viewNewGoal();
+    const g = goalOf(goalId);
+    if (g) return viewGoal(g);
+    goalId = null;
+    const total = sum(S.goals, x => goalMath(x).fund);
+    const cards = S.goals.map(x => {
+      const m = goalMath(x);
+      return `<button class="gcard" data-act="open-goal" data-gid="${x.id}">
+        <span class="gname"><b>${esc(x.name)}</b><small>${esc(kindLabel(x.kind))}${m.remaining === 0 ? ', reached' : m.reach ? `, by ${monthShort(m.reach)}` : ''}</small></span>
+        <span class="gamt">${big(m.fund)}<small>of ${big(m.need)}</small></span>
+        <span class="meter"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></span>
+      </button>`;
+    }).join('');
+    const body = S.goals.length
+      ? `<div class="list rv" style="--i:1">${cards}<button class="add-line" data-act="new-goal">+ Add a goal</button></div>`
+      : `<div class="list rv" style="--i:1"><div class="empty-state"><strong>What are you saving for?</strong>A house, a car, a trip, an emergency fund. Add a goal and Nest shows when you get there.<br><button class="primary" data-act="new-goal">Add a goal</button></div></div>`;
+    return `
+      <header class="top rv"><div><h1>Goals</h1><p>${S.goals.length ? `${big(total)} saved across ${plural(S.goals.length, 'goal')}` : 'Save toward the things you want'}</p></div></header>
+      ${body}
+      <section class="section rv" style="--i:2"><div class="sec-head"><h2>Savings by month</h2><span class="aside">tap a month</span></div>${monthsHtml()}</section>`;
+  }
+
+  function viewNewGoal() {
+    const k = KINDS[newKind];
+    return `
+      <header class="top rv"><div><button class="link back-link" data-act="goals-home">‹ All goals</button><h1>New goal</h1><p>Pick a type. You can change everything later.</p></div></header>
+      <div class="chips rv" style="--i:1" role="radiogroup" aria-label="Type">${Object.entries(KINDS).map(([key, v]) => `<button class="chip" role="radio" aria-checked="${key === newKind}" data-act="pick-kind" data-k="${key}">${v.label}</button>`).join('')}</div>
+      <div class="form-grid rv" style="--i:2;margin-top:20px">
+        <label class="field"><span>Name</span><input type="text" id="ngName" maxlength="40" value="${esc(k.label)}"></label>
+        <label class="field"><span>${k.loan ? 'Total price (₹)' : 'Target amount (₹)'}</span><input type="number" id="ngPrice" inputmode="numeric" min="1" value="${k.price}"></label>
+        <label class="field"><span>Reach it by</span><input type="month" id="ngBy" value="${addMonths(thisMonth(), k.months)}"></label>
+      </div>
+      <p class="muted rv" style="--i:3;font-size:13px;margin:12px 2px 0">${k.loan ? `Starts with a ${k.downPct}% down payment, a loan and ${k.feesPct}% for ${k.feesLabel.toLowerCase()}. All of it can be changed.` : 'Starts without a loan. You can add one, extra costs and a monthly amount later.'}</p>
+      <button class="primary rv" style="--i:4;width:100%;margin-top:20px" data-act="create-goal">Create goal</button>`;
+  }
+
+  function viewGoal(g) {
+    const f = (key, label, type, attrs = '', hint = '') => `<label class="field"><span>${label}</span><input type="${type}" data-g="${key}" data-gid="${g.id}" value="${esc(g[key])}" ${attrs}>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
+    const form = `<div class="form-grid">
+        ${f('name', 'Name', 'text', 'maxlength="40"')}
+        <label class="field"><span>Type</span><select data-g="kind" data-gid="${g.id}">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${g.kind === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+        ${f('price', g.loan ? 'Total price (₹)' : 'Target amount (₹)', 'number', 'inputmode="numeric" min="0" step="1000"')}
+        ${f('by', 'Reach it by', 'month')}
+        <div class="field"><span>Part of it on a loan?</span><span class="seg" role="group" aria-label="Loan"><button data-act="set-loan" data-gid="${g.id}" data-v="1" aria-pressed="${g.loan}">Yes</button><button data-act="set-loan" data-gid="${g.id}" data-v="0" aria-pressed="${!g.loan}">No</button></span></div>
+        ${g.loan ? f('downPct', 'Down payment (%)', 'number', 'inputmode="decimal" min="0" max="100"')
+          + f('rate', 'Loan rate (% a year)', 'number', 'inputmode="decimal" min="0" max="30" step="0.05"')
+          + f('years', 'Loan tenure (years)', 'number', 'inputmode="numeric" min="1" max="30"') : ''}
+        ${f('feesPct', 'Extra one-time costs (%)', 'number', 'inputmode="decimal" min="0" max="50" step="0.5"', '0 if there are none')}
+        ${f('feesLabel', 'What those costs are', 'text', 'maxlength="40"')}
+        ${f('start', 'Already saved for it (₹)', 'number', 'inputmode="numeric" min="0"')}
+        ${f('monthly', 'Put in each month (₹)', 'number', 'inputmode="numeric" min="0"', '0 uses your savings automatically')}
+      </div>`;
+    const moves = [...g.moves].sort((a, b) => b.month.localeCompare(a.month) || b.date.localeCompare(a.date));
     const depHtml = `<div class="list">
         <div class="dep">
           <label class="field"><span>Saved in</span><input type="month" id="depMonth" value="${thisMonth()}"></label>
           <label class="field"><span>Amount (₹)</span><input type="number" inputmode="numeric" min="1" id="depAmt" placeholder="0"></label>
-          <button class="primary" data-act="deposit">Add</button>
+          <button class="primary" data-act="deposit" data-gid="${g.id}">Add</button>
         </div>
         ${moves.map(m => `<div class="dep">
-          <label class="field"><span>Saved in</span><input type="month" value="${m.month}" data-move="${m.id}" data-k="month"></label>
-          <label class="field"><span>Amount (₹)</span><input type="number" inputmode="numeric" min="0" value="${m.amount}" data-move="${m.id}" data-k="amount"></label>
-          <button class="x" data-act="del-move" data-id="${m.id}">Delete</button>
+          <label class="field"><span>Saved in</span><input type="month" value="${m.month}" data-move="${m.id}" data-gid="${g.id}" data-k="month"></label>
+          <label class="field"><span>Amount (₹)</span><input type="number" inputmode="numeric" min="0" value="${m.amount}" data-move="${m.id}" data-gid="${g.id}" data-k="amount"></label>
+          <button class="x" data-act="del-move" data-id="${m.id}" data-gid="${g.id}">Delete</button>
         </div>`).join('')}
       </div>`;
-
     return `
-      <header class="top rv"><div><h1>House</h1><p>Your plan for the down payment</p></div></header>
-      ${S.goalSet ? '' : `<div class="banner rv"><strong>These are example numbers</strong><p>Put in a rough price and when you want to buy, and the plan below becomes yours.</p><button class="primary" data-act="set-goal">Set my numbers</button></div>`}
-      <div id="houseTop">${houseTop()}</div>
-      ${disclose('target', 'Your target', targetForm, 3)}
-      <section class="section rv" style="--i:4"><div class="sec-head"><h2>Savings by month</h2><span class="aside">tap a month</span></div>${monthsHtml}</section>
-      ${disclose('deposits', `Deposits <span class="muted" id="depTotal" style="font-weight:500;font-size:14px">${inr(sum(S.fund.moves, m => m.amount))}</span>`, depHtml, 5)}`;
+      <header class="top rv"><div><button class="link back-link" data-act="goals-home">‹ All goals</button><h1 id="goalName">${esc(g.name)}</h1><p>${esc(kindLabel(g.kind))}</p></div></header>
+      <div id="goalTop">${goalTop(g)}</div>
+      ${disclose('t-' + g.id, 'Customise this goal', form, 3)}
+      ${disclose('d-' + g.id, `Deposits <span class="muted" id="depTotal" style="font-weight:500;font-size:14px">${inr(sum(g.moves, m => m.amount))}</span>`, depHtml, 4)}
+      <div class="rv" style="--i:5;margin-top:32px"><button class="secondary danger" style="width:100%" data-act="del-goal" data-gid="${g.id}">Delete this goal</button></div>`;
   }
 
   /* ================= PLAN ================= */
@@ -474,13 +581,21 @@
       <section class="section rv" style="--i:4">
         <div class="sec-head"><h2>Backup</h2></div>
         <div class="pane">
-          <p class="muted" style="font-size:14px;margin-bottom:12px">Your data lives only on this phone. Copy a backup now and then and keep it somewhere safe. Paste one below to restore it.</p>
+          ${native
+            ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Nest backs up by itself twice a day, around 3 pm and 3 am, into <b>Documents/Nest</b> on this phone. The last 30 are kept, and they stay even if you uninstall the app.</p>
+               <p class="muted" id="backupStatus" style="font-size:14px;margin-bottom:14px">Checking the last backup...</p>`
+            : `<p class="muted" style="font-size:14px;margin-bottom:14px">In the phone app, backups happen by themselves twice a day. Here you can copy one or restore from a file.</p>`}
           <div class="backup-actions">
+            ${native ? '<button class="primary" data-act="backup-now">Back up now</button>' : ''}
+            <button class="secondary" data-act="restore-file">Restore from a file</button>
             <button class="secondary" data-act="copy-backup">Copy backup</button>
-            <button class="secondary" data-act="restore">Restore</button>
             <button class="secondary danger" data-act="reset">Start over</button>
           </div>
-          <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text"></textarea>
+          <input type="file" id="restoreFile" accept=".json,application/json,text/plain" hidden>
+          <details class="paste-restore"><summary class="muted" style="font-size:13px;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
+            <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text" style="margin-top:10px"></textarea>
+            <button class="secondary" data-act="restore" style="margin-top:8px">Restore</button>
+          </details>
         </div>
       </section>`;
   }
@@ -489,20 +604,20 @@
   function renderSide() {
     const side = $('#side');
     if (!side || getComputedStyle(side).display === 'none') return;
-    const h = house(), st = stats(thisMonth());
+    const st = stats(thisMonth());
     const recent = [...S.entries].sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 5);
     side.innerHTML = `
       <section><h2>This month</h2><span class="v ${st.onTrack < 0 ? 'over-t' : ''}">${num(st.onTrack, 's-save')}</span><p>on track to save</p>
         <dl><dt>Spent</dt><dd>${inr(st.spent)}</dd><dt>Still planned</dt><dd>${inr(st.left)}</dd>${st.overBy ? `<dt>Over budget</dt><dd class="over-t">${inr(st.overBy)}</dd>` : ''}</dl></section>
-      <section><h2>House</h2><span class="v">${num(h.fund, 's-fund', 'big')}</span><p>of ${big(h.need)} needed</p>
-        <div class="meter"><i style="--w:${Math.min(pct(h.fund, h.need), 100)}%"></i></div>
-        <dl><dt>You get there</dt><dd>${h.remaining === 0 ? 'Now' : h.reach ? monthShort(h.reach) : 'Never'}</dd><dt>Target</dt><dd>${monthShort(S.goal.target)}</dd></dl></section>
+      ${S.goals.slice(0, 3).map(g => { const m = goalMath(g); return `<section><h2>${esc(g.name)}</h2><span class="v">${num(m.fund, 's-' + g.id, 'big')}</span><p>of ${big(m.need)} needed</p>
+        <div class="meter"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
+        <dl><dt>You get there</dt><dd>${m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'Never'}</dd><dt>Target</dt><dd>${monthShort(g.by)}</dd></dl></section>`; }).join('')}
       ${recent.length ? `<section><h2>Recent</h2><dl>${recent.map(e => `<dt>${esc(itemName(e.itemId))}</dt><dd>${inr(e.amount)}</dd>`).join('')}</dl></section>` : ''}`;
     runCounters(side);
   }
 
   /* ================= render ================= */
-  const PAGES = { home: viewHome, activity: viewActivity, house: viewHouse, plan: viewPlan };
+  const PAGES = { home: viewHome, activity: viewActivity, goals: viewGoals, plan: viewPlan };
   function render(enter = false, dir = 0) {
     renderNav();
     document.body.dataset.view = view;
@@ -513,9 +628,14 @@
     if (enter) { void main.offsetWidth; main.classList.add('enter'); }
     runCounters(main);
     renderSide();
+    if (view === 'plan') loadBackupStatus();
   }
   function go(v) {
-    if (v === view) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (v === view) {
+      if (v === 'goals' && goalId) { goalId = null; window.scrollTo(0, 0); render(true, -1); return; }
+      window.scrollTo({ top: 0, behavior: 'smooth' }); return;
+    }
+    if (v === 'goals') goalId = null;
     const order = NAV.map(([k]) => k), dir = Math.sign(order.indexOf(v) - order.indexOf(view));
     view = v; window.scrollTo(0, 0); render(true, dir);
   }
@@ -662,7 +782,20 @@
   }
 
   /* ================= actions ================= */
-  const refreshHouse = () => { const el = $('#houseTop'); if (el) { el.classList.add('static'); el.innerHTML = houseTop(); runCounters(el); } renderSide(); };
+  const refreshGoal = g => { const el = $('#goalTop'); if (el && g) { el.classList.add('static'); el.innerHTML = goalTop(g); runCounters(el); } renderSide(); };
+  function loadBackupStatus() {
+    const el = $('#backupStatus');
+    if (!el || !NB) return;
+    NB.status().then(r => {
+      if (!el.isConnected) return;
+      el.innerHTML = r && r.last ? `Last backup: <b>${esc(relDay(isoOf(new Date(r.last))))}, ${new Date(r.last).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</b>` : 'No backup yet. The first one runs at the next 3 pm or 3 am, or tap Back up now.';
+    }).catch(() => { el.textContent = 'Could not read the backup status.'; });
+  }
+  function restoreFrom(raw) {
+    let s; try { s = JSON.parse(raw); } catch (e) { toast('That is not a Nest backup'); return; }
+    if (!valid(s)) { toast('That is not a Nest backup'); return; }
+    withUndo('Backup restored', () => { S = migrate(s); goalId = null; });
+  }
   const refreshPlan = () => {
     const el = $('#planTotals'); if (el) { el.classList.add('static'); el.innerHTML = planTotals(); }
     ['needs', 'wants'].forEach(g => { const t = document.querySelector(`[data-gtotal="${g}"]`); if (t) t.textContent = inr(sum(S.items.filter(i => i.group === g), i => i.planned)); });
@@ -698,27 +831,53 @@
     filter: t => { filter = t.dataset.f; render(); },
     move: () => {
       const amount = toNum($('#moveAmt').value); if (amount <= 0) { $('#moveAmt').focus(); return; }
+      const g = goalOf(moveGoal) || S.goals[0]; if (!g) return;
       haptic('MEDIUM');
-      withUndo(`${inr(amount)} moved to the house fund`, () => S.fund.moves.push({ id: uid(), amount, month: viewMonth, date: todayISO() }));
+      withUndo(`${inr(amount)} moved to ${g.name}`, () => g.moves.push({ id: uid(), amount, month: viewMonth, date: todayISO() }));
     },
-    deposit: () => {
+    'pick-goal': t => { moveGoal = t.dataset.gid; haptic(); $$('[data-act="pick-goal"]').forEach(c => c.setAttribute('aria-checked', String(c.dataset.gid === moveGoal))); },
+    deposit: t => {
+      const g = goalOf(t.dataset.gid); if (!g) return;
       const amount = toNum($('#depAmt').value), month = $('#depMonth').value;
       if (amount <= 0) { $('#depAmt').focus(); return; }
       if (!/^\d{4}-\d{2}$/.test(month)) { $('#depMonth').focus(); return; }
       haptic('MEDIUM');
-      withUndo(`${inr(amount)} added to the house fund`, () => S.fund.moves.push({ id: uid(), amount, month, date: todayISO() }));
+      withUndo(`${inr(amount)} added to ${g.name}`, () => g.moves.push({ id: uid(), amount, month, date: todayISO() }));
     },
-    'del-move': t => withUndo('Deposit deleted', () => { S.fund.moves = S.fund.moves.filter(m => m.id !== t.dataset.id); }),
+    'del-move': t => { const g = goalOf(t.dataset.gid); if (g) withUndo('Deposit deleted', () => { g.moves = g.moves.filter(m => m.id !== t.dataset.id); }); },
+    'open-goal': t => { goalId = t.dataset.gid; haptic(); window.scrollTo(0, 0); render(true, 1); },
+    'goals-home': () => { goalId = null; window.scrollTo(0, 0); render(true, -1); },
+    'new-goal': () => { newKind = S.goals.some(g => g.kind === 'house') ? 'car' : 'house'; goalId = 'new'; if (view !== 'goals') view = 'goals'; window.scrollTo(0, 0); render(true, 1); },
+    'pick-kind': t => { newKind = t.dataset.k; haptic(); const keep = window.scrollY; render(); window.scrollTo(0, keep); },
+    'create-goal': () => {
+      const name = $('#ngName').value.trim() || kindLabel(newKind), price = toNum($('#ngPrice').value), by = $('#ngBy').value;
+      if (price <= 0) { $('#ngPrice').focus(); return; }
+      if (!/^\d{4}-\d{2}$/.test(by)) { $('#ngBy').focus(); return; }
+      const g = newGoal(newKind, name, price, by);
+      S.goals.push(g); save(); haptic('MEDIUM');
+      goalId = g.id; window.scrollTo(0, 0); render(true, 1);
+      toast(`${name} added`);
+    },
+    'set-loan': t => { const g = goalOf(t.dataset.gid); const v = t.dataset.v === '1'; if (!g || g.loan === v) return; g.loan = v; save(); haptic(); render(); },
+    'del-goal': t => {
+      const g = goalOf(t.dataset.gid); if (!g) return;
+      if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = `Tap again to delete ${g.name}`; setTimeout(() => { if (t.isConnected) { t.dataset.armed = ''; t.textContent = 'Delete this goal'; } }, 4000); return; }
+      goalId = null;
+      withUndo(`${g.name} deleted`, () => { S.goals = S.goals.filter(x => x.id !== g.id); });
+    },
+    'backup-now': async t => {
+      if (!NB) return;
+      t.disabled = true; t.textContent = 'Backing up...';
+      try { const r = await NB.backupNow({ json: JSON.stringify(S) }); haptic('MEDIUM'); toast(`Saved to Documents/Nest`); loadBackupStatus(); }
+      catch (e) { toast('Backup failed. Try again.'); }
+      t.disabled = false; t.textContent = 'Back up now';
+    },
+    'restore-file': () => { const i = $('#restoreFile'); if (i) { i.value = ''; i.click(); } },
     toggle: t => {
       const k = t.dataset.key; open[k] = !open[k];
       const sec = t.closest('.disclose'); sec.classList.toggle('open', open[k]); t.setAttribute('aria-expanded', open[k]);
     },
     'toggle-m': t => { const w = t.closest('.mwrap'); const o = w.classList.toggle('open'); t.setAttribute('aria-expanded', o); },
-    'set-goal': () => {
-      open.target = true;
-      const sec = $('.disclose[data-key="target"]'); if (sec) sec.classList.add('open');
-      const p = $('#gPrice'); if (p) { p.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => p.focus(), 350); }
-    },
     'set-group': t => { const it = itemOf(t.dataset.item); if (!it || it.group === t.dataset.g) return; it.group = t.dataset.g; save(); haptic(); render(); },
     'set-fixed': t => { const it = itemOf(t.dataset.item); const v = t.dataset.v === '1'; if (!it || it.fixed === v) return; it.fixed = v; save(); haptic(); render(); },
     'add-item': t => {
@@ -745,14 +904,11 @@
     restore: () => {
       const raw = $('#backupText').value.trim();
       if (!raw) { toast('Paste a backup into the box first'); $('#backupText').focus(); return; }
-      let s; try { s = JSON.parse(raw); } catch (e) { toast('That is not a Nest backup'); return; }
-      if (!valid(s)) { toast('That is not a Nest backup'); return; }
-      if (typeof s.goalSet !== 'boolean') s.goalSet = s.goal.price !== DEFAULT_PRICE;
-      withUndo('Backup restored', () => { S = s; });
+      restoreFrom(raw);
     },
     reset: t => {
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again to erase all'; setTimeout(() => { t.dataset.armed = ''; t.textContent = 'Start over'; }, 4000); return; }
-      withUndo('Started over', () => { S = defaults(); });
+      withUndo('Started over', () => { S = defaults(); goalId = null; });
     },
     undo: () => { if (undoFn) { const f = undoFn; undoFn = null; f(); $('#toast').classList.remove('show'); haptic(); } },
   };
@@ -768,13 +924,14 @@
   // Editable fields save as you type and refresh only the numbers, so focus is never lost.
   document.addEventListener('input', e => {
     const el = e.target, d = el.dataset;
-    if (d.goal) {
-      if (d.goal === 'target') { if (!/^\d{4}-\d{2}$/.test(el.value)) return; S.goal.target = el.value; }
-      else S.goal[d.goal] = Math.max(toNum(el.value), 0);
-      S.goalSet = true; save(); refreshHouse();
-      const b = $('.banner'); if (b) b.remove();
-    } else if ('fundstart' in d) {
-      S.fund.start = Math.max(toNum(el.value), 0); save(); refreshHouse();
+    if (d.g && d.gid) {
+      const g = goalOf(d.gid); if (!g) return;
+      const k = d.g;
+      if (k === 'name' || k === 'feesLabel') { g[k] = el.value.trim() || (k === 'name' ? kindLabel(g.kind) : 'One-time extra costs'); if (k === 'name') { const h = $('#goalName'); if (h) h.textContent = g.name; } }
+      else if (k === 'kind') { if (KINDS[el.value]) g.kind = el.value; }
+      else if (k === 'by') { if (!/^\d{4}-\d{2}$/.test(el.value)) return; g.by = el.value; }
+      else g[k] = Math.max(toNum(el.value), 0);
+      save(); refreshGoal(g);
     } else if ('income' in d) {
       const row = S.incomes.find(r => r.from === d.from); if (!row) return;
       if (d.k === 'amount') row.amount = Math.max(toNum(el.value), 0);
@@ -785,11 +942,11 @@
       }
       save(); refreshPlan();
     } else if (d.move) {
-      const m = S.fund.moves.find(x => x.id === d.move); if (!m) return;
+      const g = goalOf(d.gid); const m = g && g.moves.find(x => x.id === d.move); if (!m) return;
       if (d.k === 'amount') m.amount = Math.max(toNum(el.value), 0);
       else if (/^\d{4}-\d{2}$/.test(el.value)) m.month = el.value; else return;
-      save(); refreshHouse();
-      const t = $('#depTotal'); if (t) t.textContent = inr(sum(S.fund.moves, x => x.amount));
+      save(); refreshGoal(g);
+      const t = $('#depTotal'); if (t) t.textContent = inr(sum(g.moves, x => x.amount));
     } else if (d.item && d.k) {
       const it = itemOf(d.item); if (!it) return;
       if (d.k === 'name') it.name = el.value.trim() || 'Untitled';
@@ -820,6 +977,7 @@
     const App = Cap.Plugins.App;
     App.addListener('backButton', () => {
       if (sheet.classList.contains('open')) closeSheet();
+      else if (view === 'goals' && goalId) { goalId = null; render(true, -1); }
       else if (view !== 'home') go('home');
       else App.exitApp();
     });
@@ -831,5 +989,14 @@
   let wide = matchMedia('(min-width: 960px)').matches;
   window.addEventListener('resize', () => { const w = matchMedia('(min-width: 960px)').matches; if (w !== wide) { wide = w; renderSide(); } });
 
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'restoreFile' || !e.target.files || !e.target.files[0]) return;
+    const r = new FileReader();
+    r.onload = () => restoreFrom(String(r.result || ''));
+    r.onerror = () => toast('Could not read that file');
+    r.readAsText(e.target.files[0]);
+  });
+
   render(true);
+  mirror();
 })();

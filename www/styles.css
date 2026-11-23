@@ -148,7 +148,7 @@ main {
 .fab span::before { left: 0; right: 0; top: 6px; height: 2px; }
 .fab span::after { top: 0; bottom: 0; left: 6px; width: 2px; }
 .fab:active { transform: scale(.95); background: var(--accent-press); }
-body[data-view="house"] .fab, body[data-view="plan"] .fab { transform: translateY(160%) scale(.9); opacity: 0; pointer-events: none; }
+body[data-view="goals"] .fab, body[data-view="plan"] .fab { transform: translateY(160%) scale(.9); opacity: 0; pointer-events: none; }
 
 @media (min-width: 960px) {
   :root { --gut: 48px; }
@@ -581,3 +581,19 @@ textarea { font: 13px/1.45 ui-monospace, Menlo, monospace; min-height: 88px; res
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ================= goals ================= */
+.gcard {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: baseline;
+  width: 100%; background: none; border: 0; text-align: left; padding: 16px 16px 18px;
+  transition: background .15s;
+}
+.gcard:active { background: var(--press, var(--sunk)); }
+.gcard + .gcard, .gcard + .add-line { border-top: 1px solid var(--line); }
+.gcard .gname b { display: block; font-size: 16px; font-weight: 620; letter-spacing: -0.015em; }
+.gcard .gname small, .gcard .gamt small { display: block; font-size: 12.5px; color: var(--muted); font-weight: 450; margin-top: 2px; }
+.gcard .gamt { text-align: right; font-size: 17px; font-weight: 640; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.gcard .meter { grid-column: 1 / -1; height: 8px; margin: 12px 0 0; }
+.back-link { display: inline-flex; align-items: center; min-height: 32px; margin: -6px 0 6px; font-size: 14px; }
+.paste-restore summary { list-style: none; }
+.paste-restore summary::-webkit-details-marker { display: none; }
