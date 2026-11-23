@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+*.log
+
+# Signing key stays local; CI gets it from repository secrets
+android/keystore/

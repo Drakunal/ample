@@ -1,0 +1,66 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install and copy the web app into Android
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Restore the signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.NEST_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.NEST_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add the NEST_KEYSTORE_B64 and NEST_KEYSTORE_PASSWORD repository secrets first."
+            exit 1
+          fi
+          mkdir -p android/keystore
+          echo "$KEYSTORE_B64" | base64 -d > android/keystore/nest.p12
+          printf 'storeFile=../keystore/nest.p12\nstorePassword=%s\nkeyAlias=nest\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/keystore/signing.properties
+
+      - name: Build the APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/nest.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nest-apk
+          path: nest.apk
+
+      - name: Publish as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}" nest.apk \
+            --title "Nest 1.0.${{ github.run_number }}" \
+            --notes "Built from ${GITHUB_SHA::7}. Download nest.apk on your phone and open it to install or update." \
+            --latest

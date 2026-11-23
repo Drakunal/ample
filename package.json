@@ -1,0 +1,18 @@
+{
+  "name": "nest-finance-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nest: monthly budget tracker with a house savings goal",
+  "scripts": {
+    "serve": "python3 -m http.server 5191 -d www",
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.2"
+  }
+}
