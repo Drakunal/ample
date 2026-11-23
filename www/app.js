@@ -301,7 +301,7 @@
   }
 
   /* ================= shared bits ================= */
-  const NAV = [['home', 'Home'], ['activity', 'Activity'], ['goals', 'Goals'], ['plan', 'Plan']];
+  const NAV = [['home', 'Home'], ['activity', 'Activity'], ['insights', 'Insights'], ['goals', 'Goals'], ['plan', 'Plan']];
   function renderNav() {
     const idx = NAV.findIndex(([v]) => v === view);
     $$('[data-nav]').forEach(n => {
@@ -716,8 +716,139 @@
     runCounters(side);
   }
 
+  /* ================= INSIGHTS ================= */
+  function viewInsights() {
+    const st = stats(viewMonth);
+    const isNow = viewMonth === thisMonth();
+    const daysElapsed = isNow ? Math.max(new Date().getDate(), 1) : daysInMonth(viewMonth);
+    const totalDays = daysInMonth(viewMonth);
+    const saveAmt = Math.max(st.onTrack, 0);
+    const savePct = pct(st.onTrack, st.income);
+    let i = 0;
+
+    // Compare against previous month when available
+    const prevM = addMonths(viewMonth, -1);
+    const hasPrev = prevM >= firstMonth();
+    const prevSt = hasPrev ? stats(prevM) : null;
+    const prevSavePct = prevSt ? pct(prevSt.onTrack, prevSt.income) : 0;
+    const rateDiff = prevSt ? savePct - prevSavePct : 0;
+    const heroSub = st.onTrack < 0
+      ? `Over take-home by ${inr(-st.onTrack)} in ${mName(viewMonth)}`
+      : (prevSt && prevSt.income > 0
+        ? `${rateDiff === 0 ? 'Same savings rate as' : `${Math.abs(rateDiff)}% ${rateDiff > 0 ? 'higher' : 'lower'} than`} ${mName(prevM)} (${inr(saveAmt)} saved)`
+        : `Saving ${inr(saveAmt)} of your ${inr(st.income)} take-home`);
+
+    // Actual split bar (Needs / Wants / Unplanned / Save)
+    const nSpent = st.groups.needs, wSpent = st.groups.wants, oSpent = st.other;
+    const splitBase = Math.max(st.income, st.spent, 1);
+    const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / splitBase * 100}%"></i>` : '';
+    const splitBar = `<div class="split" role="img" aria-label="Needs ${inr(nSpent)}, Wants ${inr(wSpent)}${oSpent ? `, Unplanned ${inr(oSpent)}` : ''}, Saving ${inr(saveAmt)}">${seg('n', nSpent)}${seg('w', wSpent + oSpent)}${seg('s', saveAmt)}</div>`;
+
+    const hero = `
+      <section class="hero rv" style="--i:${i++}">
+        <span class="eyebrow">${isNow ? 'Projected savings rate' : 'Savings rate'}</span>
+        <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${savePct}%</span>
+        <span class="sub">${heroSub}</span>
+        ${splitBar}
+        <div class="stats">
+          <div><span class="k"><i class="sw-spent"></i>Needs ${pct(nSpent, st.income)}%</span><span class="v">${inr(nSpent)}</span></div>
+          <div><span class="k"><i class="sw-plan"></i>Wants ${pct(wSpent + oSpent, st.income)}%</span><span class="v">${inr(wSpent + oSpent)}</span></div>
+          <div><span class="k"><i class="sw-save"></i>Saving ${Math.max(savePct, 0)}%</span><span class="v ${st.onTrack < 0 ? 'over-t' : ''}">${inr(st.onTrack)}</span></div>
+        </div>
+      </section>`;
+
+    // Snapshot facts
+    const biggest = st.es.reduce((a, b) => (!a || b.amount > a.amount ? b : a), null);
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const byDow = [0, 0, 0, 0, 0, 0, 0];
+    st.es.forEach(e => { byDow[new Date(e.date + 'T00:00:00').getDay()] += e.amount; });
+    let peakDow = -1, peakAmt = 0;
+    byDow.forEach((v, idx) => { if (v > peakAmt) { peakAmt = v; peakDow = idx; } });
+    const avgDaily = st.spent / daysElapsed;
+    const avgSpend = st.es.length ? st.spent / st.es.length : 0;
+
+    const facts = `
+      <div class="facts rv" style="--i:${i++}">
+        <div class="fact"><span class="k">Daily average</span><span class="v">${inr(avgDaily)}</span><span class="d">across ${plural(daysElapsed, 'day')}${isNow ? ` of ${totalDays}` : ''}</span></div>
+        <div class="fact"><span class="k">Spends logged</span><span class="v">${st.es.length}</span><span class="d">${st.es.length ? `avg ${inr(avgSpend)} per spend` : 'none logged yet'}</span></div>
+        <div class="fact"><span class="k">Biggest spend</span><span class="v">${biggest ? inrX(biggest.amount) : '—'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'no spends yet'}</span></div>
+        <div class="fact"><span class="k">Heaviest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : '—'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} total` : 'no spends yet'}</span></div>
+      </div>`;
+
+    // Top spending categories (tappable to jump to filtered Activity)
+    const catList = S.items.map(it => ({ id: it.id, name: it.name, spent: st.by[it.id] || 0, planned: it.planned }))
+      .filter(c => c.spent > 0);
+    if (st.other > 0) catList.push({ id: 'other', name: 'Other (unplanned)', spent: st.other, planned: 0 });
+    catList.sort((a, b) => b.spent - a.spent);
+    const maxCat = catList.length ? catList[0].spent : 1;
+    const topCats = catList.length
+      ? `<div class="list">${catList.map(c => {
+          const over = c.planned > 0 && c.spent > c.planned;
+          const share = pct(c.spent, st.spent);
+          return `<button class="cat" data-act="insight-filter" data-f="${c.id}" aria-label="${esc(c.name)}: ${inrX(c.spent)}, ${share}% of spending. Tap to view in Activity">
+            <span class="name">${esc(c.name)}</span>
+            <span class="left ${over ? 'over-t' : ''}">${inrX(c.spent)} <small>${share}%</small></span>
+            <span class="bar ${over ? 'is-over' : ''}"><i style="--w:${c.spent / maxCat * 100}%"></i></span>
+            <span class="meta">${c.planned > 0 ? (over ? `${inrX(c.spent - c.planned)} over ${inr(c.planned)} plan` : `${inrX(c.spent)} of ${inr(c.planned)} plan`) : 'Not in your monthly plan'}</span>
+          </button>`;
+        }).join('')}</div>`
+      : `<div class="list"><div class="empty-state"><strong>No spending insights yet</strong>Log spends in ${mName(viewMonth)} to see your top categories and habits.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
+
+    // 6-month trend (ending at viewMonth)
+    const trendStart = Math.max(mIdx(firstMonth()), mIdx(viewMonth) - 5);
+    const trendMonths = [];
+    for (let k = mIdx(viewMonth); k >= trendStart; k--) trendMonths.push(mKey(k));
+    const trendRows = trendMonths.map(m => { const s = stats(m); return { m, spent: s.spent, saved: s.onTrack, income: s.income }; });
+    const maxBar = Math.max(1, ...trendRows.map(r => Math.max(r.spent, Math.abs(r.saved))));
+    const avgTrendSpend = sum(trendRows, r => r.spent) / Math.max(trendRows.length, 1);
+    const avgTrendSave = sum(trendRows, r => r.saved) / Math.max(trendRows.length, 1);
+    const trendHtml = `<div class="list trend-list">${trendRows.map(r => `
+      <div class="trow">
+        <span class="tm">${mName(r.m).slice(0, 3)}${r.m.slice(0, 4) !== thisMonth().slice(0, 4) ? ` ${r.m.slice(2, 4)}` : ''}</span>
+        <div class="tbars">
+          <span class="bar"><i style="--w:${r.spent / maxBar * 100}%"></i></span>
+          <span class="bar ${r.saved < 0 ? 'is-over' : 'is-done'}"><i style="--w:${Math.abs(r.saved) / maxBar * 100}%"></i></span>
+        </div>
+        <span class="tnums num"><b>${inr(r.spent)}</b><small class="${r.saved < 0 ? 'over-t' : 'good-t'}">${r.saved < 0 ? `${inr(r.saved)}` : `+${inr(r.saved)}`}</small></span>
+      </div>`).join('')}</div>
+      <p class="trend-foot">Avg ${inr(avgTrendSpend)} spent and ${inr(avgTrendSave)} saved across ${plural(trendRows.length, 'month')}.</p>`;
+
+    // Rule-based watchouts & highlights
+    const notes = [];
+    const overCats = S.items.map(it => ({ name: it.name, over: (st.by[it.id] || 0) - it.planned })).filter(x => x.over > 0).sort((a, b) => b.over - a.over);
+    if (overCats.length) {
+      const top = overCats[0];
+      notes.push({ warn: true, text: `<b>${esc(top.name)}</b> is ${inrX(top.over)} over budget${overCats.length > 1 ? `, along with ${plural(overCats.length - 1, 'other category', 'other categories')}` : ''}.` });
+    }
+    if (isNow) {
+      const near = S.items.filter(it => !it.fixed && it.planned > 0 && (st.by[it.id] || 0) < it.planned && (st.by[it.id] || 0) / it.planned >= 0.8);
+      if (near.length) notes.push({ warn: false, text: `<b>${esc(near.map(x => x.name).join(', '))}</b> ${near.length === 1 ? 'is' : 'are'} above 80% of budget with ${plural(totalDays - daysElapsed + 1, 'day')} left.` });
+    }
+    if (st.spent > 0) {
+      const fixedSpent = sum(S.items.filter(x => x.fixed), it => st.by[it.id] || 0);
+      const fixedPct = pct(fixedSpent, st.spent);
+      notes.push({ warn: false, text: `<b>${fixedPct}%</b> of spending went to fixed bills (${inr(fixedSpent)}), and <b>${100 - fixedPct}%</b> to flexible spending (${inr(st.spent - fixedSpent)}).` });
+    }
+    if (prevSt && prevSt.spent > 0 && st.spent > 0) {
+      const delta = st.spent - prevSt.spent;
+      if (Math.abs(delta) >= 100) {
+        notes.push({ warn: delta > 0, text: `Total spending is <b>${inr(Math.abs(delta))} ${delta > 0 ? 'higher' : 'lower'}</b> than ${mName(prevM)} (${inr(prevSt.spent)}).` });
+      }
+    }
+    const notesHtml = notes.length ? `<section class="section rv" style="--i:${i++}">
+      <div class="sec-head"><h2>Highlights</h2></div>
+      <div class="list insight-notes">${notes.map(n => `<div class="inote ${n.warn ? 'warn' : ''}"><p>${n.text}</p></div>`).join('')}</div>
+    </section>` : '';
+
+    return `
+      <header class="top rv"><div><h1>Insights</h1><p>${monthLabel(viewMonth)}</p></div>${stepper()}</header>
+      ${hero}${facts}${notesHtml}
+      <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Top categories</h2><span class="aside">${catList.length ? 'tap to inspect' : ''}</span></div>${topCats}</section>
+      <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Monthly trend</h2><span class="aside">spent vs saved</span></div>${trendHtml}</section>`;
+  }
+
   /* ================= render ================= */
-  const PAGES = { home: viewHome, activity: viewActivity, goals: viewGoals, plan: viewPlan };
+  const PAGES = { home: viewHome, activity: viewActivity, insights: viewInsights, goals: viewGoals, plan: viewPlan };
   function render(enter = false, dir = 0) {
     renderNav();
     document.body.dataset.view = view;
@@ -968,6 +1099,7 @@
       withUndo(`${it.name} marked unpaid`, () => { const ids = new Set(viaPay.map(e => e.id)); S.entries = S.entries.filter(e => !ids.has(e.id)); });
     },
     filter: t => { filter = t.dataset.f; render(); },
+    'insight-filter': t => { filter = t.dataset.f; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
     move: () => {
       const amount = toNum($('#moveAmt').value); if (amount <= 0) { $('#moveAmt').focus(); return; }
       const g = goalOf(moveGoal) || S.goals[0]; if (!g) return;
