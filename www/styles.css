@@ -733,3 +733,27 @@ input[type="month"] { font-size: 14px; padding-left: 10px; padding-right: 8px; m
 /* Money mix: what is still planned, so the ring adds up to take-home */
 .d-left { stroke: var(--line-2); }
 .sw-left { background: var(--line-2); }
+
+/* ================= Insights rework ================= */
+/* Everyday spending sits between bills (solid ink) and what is still planned (hatched) */
+.flow .flex, .sw-flex { background: color-mix(in srgb, var(--fill) 55%, var(--surface)); }
+.chart-card .flow { margin: 4px 0 16px; }
+.mix-rows { display: grid; gap: 10px; }
+.mix-rows > div { display: grid; grid-template-columns: 1fr auto 44px; align-items: baseline; gap: 10px; font-size: 14px; }
+.mix-rows .k { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); min-width: 0; }
+.mix-rows .k i { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+.mix-rows b { font-weight: 620; text-align: right; }
+.mix-rows small { color: var(--muted); font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* The busiest day is drawn in ink: green means good, and spending more is not */
+.c-col.is-peak { fill: var(--ink); }
+.c-val.is-peak { fill: var(--ink); }
+
+/* Charts never grow into posters on wide screens */
+.chart-svg { max-height: 240px; }
+.ins-grid { display: block; }
+@media (min-width: 1100px) {
+  .ins-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-items: start; }
+  .ins-col { min-width: 0; }
+  .ins-grid .facts { margin-top: 30px; }
+}

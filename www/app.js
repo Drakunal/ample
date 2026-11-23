@@ -27,7 +27,7 @@
   const daysInMonth = k => new Date(+k.slice(0, 4), +k.slice(5), 0).getDate();
   const shortDate = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const relDay = iso => iso === todayISO() ? 'Today' : iso === daysAgoISO(1) ? 'Yesterday'
-    : new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+    : new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', ...(iso.slice(0, 4) !== todayISO().slice(0, 4) ? { year: 'numeric' } : {}) });
   const inr = n => { const a = Math.round(Math.abs(n)); return (n < 0 && a > 0 ? '-' : '') + '₹' + a.toLocaleString('en-IN'); };
   // Exact amounts keep paise when there are any, for spends the user typed.
   const inrX = n => { const a = Math.round(Math.abs(n) * 100) / 100; return (n < 0 && a > 0 ? '-' : '') + '₹' + a.toLocaleString('en-IN', { minimumFractionDigits: a % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
@@ -136,7 +136,7 @@
         loan: !!g.loan, downPct: clampN(g.downPct, 0, 100, d.downPct), feesPct: clampN(g.feesPct, 0, 100, d.feesPct),
         feesLabel: String(g.feesLabel || d.feesLabel), rate: clampN(g.rate, 0, 50, d.rate), years: clampN(g.years, 0, 40, d.years),
         moves: (Array.isArray(g.moves) ? g.moves : []).filter(m => m && isMonth(m.month) && numOr(m.amount, -1) >= 0)
-          .map(m => ({ id: String(m.id || uid()), amount: Math.min(m.amount, 1e12), month: m.month, date: isDay(m.date) ? m.date : m.month + '-01' })),
+          .map(m => ({ id: String(m.id || uid()), amount: Math.min(m.amount, 1e12), month: m.month > thisMonth() ? thisMonth() : m.month, date: isDay(m.date) ? m.date : m.month + '-01' })),
       };
     });
     s.savedAt = numOr(s.savedAt, 0);
@@ -191,6 +191,7 @@
   let searchQ = '';
   let searchAll = false;
   let selectedDow = -1;
+  let insAllCats = false;   // Insights: show every category instead of the top 5
   const open = {};
   let goalId = null;      // null: all goals, 'new': create form, else a goal id
   let newKind = 'house';
@@ -240,22 +241,24 @@
   // How much goes into each goal per month. Set amounts first, then each goal's own track record,
   // then whatever the plan leaves is shared among the rest, so nothing is counted twice.
   function goalRates() {
-    const now = thisMonth(), res = {}, auto = [];
+    const res = {}, auto = [];
     let pool = planSavings();
     for (const g of S.goals) {
+      if (fundOf(g) >= cashNeed(g)) { res[g.id] = { rate: 0, basis: '' }; continue; }   // reached goals take nothing
       if (g.monthly > 0) { res[g.id] = { rate: g.monthly, basis: `the ${inr(g.monthly)} a month you set` }; pool -= g.monthly; continue; }
-      if (fundOf(g) >= cashNeed(g)) { res[g.id] = { rate: 0, basis: '' }; continue; }
-      const past = g.moves.filter(m => m.month < now && m.amount > 0);
-      if (past.length) {
-        const first = past.map(m => m.month).sort()[0];
-        const avg = sum(past, m => m.amount) / (mIdx(now) - mIdx(first));
-        if (avg > 0) { res[g.id] = { rate: avg, basis: `your average of ${inr(avg)} a month since ${monthShort(first)}` }; pool -= avg; continue; }
-      }
       auto.push(g);
     }
+    // Goals without a set amount share what the plan leaves evenly, so one deposit never swings a forecast.
     const share = auto.length ? Math.max(pool, 0) / auto.length : 0;
-    for (const g of auto) res[g.id] = { rate: share, basis: S.goals.length > 1 ? `its share of what your plan leaves, ${inr(share)} a month` : `what your plan leaves, ${inr(share)} a month` };
+    for (const g of auto) res[g.id] = { rate: share, basis: auto.length > 1 ? `an even share of what your plan leaves, ${inr(share)} a month` : `what your plan leaves, ${inr(share)} a month` };
     return res;
+  }
+  // Actual average of past months' deposits, shown for information only.
+  function goalAverage(g) {
+    const now = thisMonth(), past = g.moves.filter(m => m.month < now && m.amount > 0);
+    if (!past.length) return null;
+    const first = past.map(m => m.month).sort()[0];
+    return { avg: sum(past, m => m.amount) / (mIdx(now) - mIdx(first)), first };
   }
   function goalMath(g) {
     const fees = g.price * g.feesPct / 100;
@@ -265,13 +268,20 @@
     const fund = g.start + movedTotal;
     const remaining = Math.max(need - fund, 0);
     const { rate, basis } = goalRates()[g.id] || { rate: 0, basis: '' };
-    // This month counts as the first month of saving.
-    let monthsToGo = remaining === 0 ? 0 : rate > 0 ? Math.ceil(remaining / rate) : Infinity;
+    // This month is month one. Whatever was already put in this month counts toward this month's amount.
+    const inThisMonth = sum(g.moves.filter(m => m.month === thisMonth()), m => m.amount);
+    const stillThisMonth = Math.max(rate - inThisMonth, 0);
+    let monthsToGo;
+    if (remaining === 0) monthsToGo = 0;
+    else if (remaining <= stillThisMonth) monthsToGo = 1;
+    else if (rate > 0) monthsToGo = 1 + Math.ceil((remaining - stillThisMonth) / rate);
+    else monthsToGo = Infinity;
     if (monthsToGo > 1200) monthsToGo = Infinity;
     const reach = remaining === 0 ? thisMonth() : Number.isFinite(monthsToGo) ? addMonths(thisMonth(), monthsToGo - 1) : null;
     const monthsLeft = mIdx(g.by) - mIdx(thisMonth()) + 1;
     const passed = monthsLeft <= 0;
-    const needPerMonth = passed ? remaining : Math.ceil(remaining / monthsLeft);
+    const payMonths = Math.max(monthsLeft - (inThisMonth > 0 ? 1 : 0), 1);
+    const needPerMonth = passed ? remaining : Math.ceil(remaining / payMonths);
     const slack = Number.isFinite(monthsToGo) ? monthsLeft - monthsToGo : -Infinity;
     const P = g.loan ? Math.max(g.price - down, 0) : 0, r = g.rate / 1200, n = Math.round(g.years * 12);
     const emi = g.loan && n > 0 ? (r > 0 ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n) : 0;
@@ -370,7 +380,7 @@
     }
 
     // Bills
-    const bills = S.items.filter(x => x.fixed && x.planned > 0);
+    const bills = S.items.filter(x => x.fixed && (x.planned > 0 || (st.by[x.id] || 0) > 0));
     const paidCount = bills.filter(b => (st.by[b.id] || 0) >= b.planned).length;
     const due = sum(bills, b => Math.max(b.planned - (st.by[b.id] || 0), 0));
     const billRows = bills.map(b => {
@@ -417,8 +427,10 @@
           <button class="primary" data-act="new-goal">Add a goal</button>
         </section>`;
       } else {
-        if (!goalOf(moveGoal)) moveGoal = S.goals[0].id;
-        const pick = S.goals.length > 1 ? `<div class="chips" style="margin-bottom:12px" role="radiogroup" aria-label="Goal">${S.goals.map(g => `<button class="chip" role="radio" aria-checked="${g.id === moveGoal}" data-act="pick-goal" data-gid="${g.id}">${esc(g.name)}</button>`).join('')}</div>` : '';
+        const open = S.goals.filter(x => fundOf(x) < cashNeed(x));
+        const cand = open.length ? open : S.goals;
+        if (!cand.some(x => x.id === moveGoal)) moveGoal = cand[0].id;
+        const pick = cand.length > 1 ? `<div class="chips" style="margin-bottom:12px" role="radiogroup" aria-label="Goal">${cand.map(g => `<button class="chip" role="radio" aria-checked="${g.id === moveGoal}" data-act="pick-goal" data-gid="${g.id}">${esc(g.name)}</button>`).join('')}</div>` : '';
         fundBit = `<section class="nudge rv" style="--i:${i++}">
           <h2>${moved ? 'Move the rest to a goal' : `Move ${mName(viewMonth)}'s savings to ${S.goals.length > 1 ? 'a goal' : esc(S.goals[0].name)}`}</h2>
           <p>${isNow ? 'The month is nearly done.' : 'This month is closed.'} On your numbers you saved about ${inr(suggest)}${moved ? ' more' : ''}.</p>
@@ -450,9 +462,10 @@
     const es = pool.filter(e => {
       if (filter !== 'all' && (itemOf(e.itemId) ? e.itemId : 'other') !== filter) return false;
       if (!q) return true;
+      const qn = q.replace(/[₹,\s]/g, '');
       return itemName(e.itemId).toLowerCase().includes(q)
         || (e.note || '').toLowerCase().includes(q)
-        || String(e.amount).includes(q)
+        || (qn && /^[\d.]+$/.test(qn) && String(e.amount).includes(qn))
         || inrX(e.amount).toLowerCase().includes(q);
     }).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
     const days = {};
@@ -478,7 +491,7 @@
           <span class="amt">${inrX(e.amount)}</span></button>`).join('')}</div>
       </section>`).join('')
       : (q || filter !== 'all'
-        ? `<div class="list"><div class="empty-state"><strong>No matching spends</strong>${q ? `Nothing matched “${esc(searchQ.trim())}”` : 'Nothing in this category'}${searchAll ? '' : ` in ${mName(viewMonth)}`}.${allBtn}</div></div>`
+        ? `<div class="list"><div class="empty-state"><strong>No matching spends</strong>${q ? `Nothing matched “${esc(searchQ.trim())}”` : 'Nothing in this category'}${filter !== 'all' ? ` in ${esc(filter === 'other' ? 'Other' : itemName(filter))}` : ''}${searchAll ? '' : `, ${mName(viewMonth)}`}.${filter !== 'all' ? '<br><button class="secondary" data-act="filter" data-f="all" style="margin-top:16px">Search all categories</button>' : allBtn}</div></div>`
         : `<div class="list rv"><div class="empty-state"><strong>Nothing logged yet</strong>Spends you add in ${mName(viewMonth)} show up here. Tap one to edit it.<br><button class="primary" data-act="add">Add a spend</button></div></div>`);
 
     return `${summary}${chips}${body}`;
@@ -499,6 +512,7 @@
 
   /* ================= GOALS ================= */
   function goalStatus(g, m) {
+    if (g.price <= 0) return ['Set a target amount under Customise.', 'over-t'];
     if (m.remaining === 0) return ['You have the full amount.', 'good-t'];
     if (m.passed) return [`The date you set, ${monthShort(g.by)}, has passed. Pick a new date under Customise.`, 'over-t'];
     if (!m.reach) return [m.rate > 0 ? 'At this pace it takes more than 100 years. Put in more each month or lower the target.' : 'Nothing is going into this goal each month yet.', 'over-t'];
@@ -523,6 +537,7 @@
       ['You get there', m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'Never', m.reach && m.remaining ? `at ${m.basis}` : ''],
       [`To hit ${monthShort(g.by)}`, inr(m.needPerMonth), 'a month from now on'],
     ];
+    const av = goalAverage(g);
     if (g.loan) {
       facts.push(['Down payment', big(m.down), `${g.downPct}% of ${big(g.price)}`]);
       if (m.fees) facts.push([esc(g.feesLabel), big(m.fees), `${g.feesPct}%, not covered by the loan`]);
@@ -532,6 +547,7 @@
       facts.push(['Target', big(g.price), m.fees ? `plus ${big(m.fees)} for ${esc(g.feesLabel.toLowerCase())}` : 'paid in full, no loan']);
       facts.push(['Saved so far', big(m.fund), `${pct(m.fund, m.need)}% of the way`]);
     }
+    if (av && av.avg > 0) facts.push(['You have averaged', inr(av.avg), `a month since ${monthShort(av.first)}`]);
     return `
       <section class="fund rv" style="--i:1">
         <span class="eyebrow">Saved for ${esc(g.name)}</span>
@@ -715,6 +731,7 @@
             ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Nest backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Nest</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
                <p class="muted" id="backupStatus" style="font-size:14px;margin-bottom:14px">Checking the last backup...</p>`
             : `<p class="muted" style="font-size:14px;margin-bottom:14px">In the phone app, backups happen by themselves twice a day. Here you can copy one or restore from a file.</p>`}
+          ${unreadableRaw() ? `<div class="restore-confirm" role="alert"><p><b>Some saved data could not be read.</b> A copy was kept. You can try to load it; anything unusable in it is skipped.</p><div class="backup-actions"><button class="secondary" data-act="restore-unreadable">Try to load it</button></div></div>` : ''}
           ${pendingRestore ? `<div class="restore-confirm" role="alert">
               <p><b>Replace everything with this backup?</b> It has ${plural(pendingRestore.entries.length, 'spend')}, ${plural(pendingRestore.goals.length, 'goal')} and ${plural(pendingRestore.items.length, 'budget line')}${pendingRestore.savedAt ? `, saved ${esc(relDay(isoOf(new Date(pendingRestore.savedAt))))}` : ''}. You now have ${plural(S.entries.length, 'spend')} and ${plural(S.goals.length, 'goal')}.</p>
               <div class="backup-actions"><button class="primary" data-act="restore-confirm">Replace</button><button class="secondary" data-act="restore-cancel">Cancel</button></div>
@@ -770,133 +787,121 @@
   function viewInsights() {
     const st = stats(viewMonth);
     const isNow = viewMonth === thisMonth();
-    const daysElapsed = isNow ? Math.max(new Date().getDate(), 1) : daysInMonth(viewMonth);
     const totalDays = daysInMonth(viewMonth);
-    const saveAmt = Math.max(st.onTrack, 0);
+    const daysElapsed = isNow ? Math.max(new Date().getDate(), 1) : totalDays;
+    const saveAmt = Math.max(st.onTrack, 0), shortfall = Math.max(-st.onTrack, 0);
     const savePct = pct(st.onTrack, st.income);
     let i = 0;
 
-    // Compare against previous month when available
-    const prevM = addMonths(viewMonth, -1);
-    const hasPrev = prevM >= firstMonth();
-    const prevSt = hasPrev ? stats(prevM) : null;
-    const prevSavePct = prevSt ? pct(prevSt.onTrack, prevSt.income) : 0;
-    const rateDiff = prevSt ? savePct - prevSavePct : 0;
-    const heroSub = st.onTrack < 0
-      ? `Over take-home by ${inr(-st.onTrack)} in ${mName(viewMonth)}`
-      : (prevSt && prevSt.income > 0
-        ? `${rateDiff === 0 ? 'Same savings rate as' : `${Math.abs(rateDiff)}% ${rateDiff > 0 ? 'higher' : 'lower'} than`} ${mName(prevM)} (${inr(saveAmt)} saved)`
-        : `Saving ${inr(saveAmt)} of your ${inr(st.income)} take-home`);
+    // Bills are known in advance; habits show up in everyday spending, so most of this page looks at that.
+    const isBill = id => { const it = itemOf(id); return !!(it && it.fixed); };
+    const flexEs = st.es.filter(e => !isBill(e.itemId));
+    const flexSpent = sum(flexEs, e => e.amount);
+    const flexPlan = sum(S.items.filter(x => !x.fixed), x => x.planned);
+    const billsSpent = st.spent - flexSpent;
 
+    const prevM = addMonths(viewMonth, -1);
+    const prevSt = prevM >= firstMonth() ? stats(prevM) : null;
+    const prevPct = prevSt && prevSt.income > 0 ? pct(prevSt.onTrack, prevSt.income) : null;
+    const diff = prevPct === null ? 0 : savePct - prevPct;
+    const heroSub = shortfall
+      ? `${inr(shortfall)} more than your take-home in ${mName(viewMonth)}`
+      : prevPct !== null
+        ? `${diff === 0 ? 'The same as' : `${plural(Math.abs(diff), 'point')} ${diff > 0 ? 'higher' : 'lower'} than`} ${mName(prevM)} (${prevPct}%). ${inr(saveAmt)} saved.`
+        : `${inr(saveAmt)} of your ${inr(st.income)} take-home`;
     const hero = `
       <section class="hero rv" style="--i:${i++}">
         <span class="eyebrow">${isNow ? 'Projected savings rate' : 'Savings rate'}</span>
-        <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${savePct}%</span>
+        <span class="big ${shortfall ? 'neg' : ''}">${st.income > 0 ? `${savePct}%` : 'No take-home set'}</span>
         <span class="sub">${heroSub}</span>
       </section>`;
 
-    // 1. Money Mix Donut Chart (Needs / Wants & Unplanned / Saving)
-    const nSpent = st.groups.needs, wSpent = st.groups.wants + st.other;
-    const donutSegs = [
-      { label: 'Needs', val: nSpent, cls: 'd-needs', sw: 'sw-spent' },
-      { label: st.other ? 'Wants & other' : 'Wants', val: wSpent, cls: 'd-wants', sw: 'sw-plan' },
-      ...(st.left > 0 ? [{ label: 'Still planned', val: st.left, cls: 'd-left', sw: 'sw-left' }] : []),
-      { label: st.onTrack < 0 ? 'Over budget' : 'Saving', val: st.onTrack < 0 ? -st.onTrack : saveAmt, cls: st.onTrack < 0 ? 'd-over' : 'd-save', sw: st.onTrack < 0 ? 'sw-over' : 'sw-save' },
-    ];
-    const donutTotal = Math.max(sum(donutSegs, s => s.val), 1);
-    const R = 46, C = 2 * Math.PI * R;
-    let offset = 0;
-    const arcs = donutSegs.filter(s => s.val > 0).map(s => {
-      const len = (s.val / donutTotal) * C;
-      const gap = donutSegs.filter(x => x.val > 0).length > 1 ? Math.min(3, len * 0.25) : 0;
-      const arc = `<circle class="d-arc ${s.cls}" cx="64" cy="64" r="${R}" stroke-dasharray="${Math.max(len - gap, 0).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/>`;
-      offset += len;
-      return arc;
-    }).join('');
-    const donutHtml = `
+    // 1. Where the take-home goes: the same bar as Home, so it always adds up.
+    const inc = Math.max(st.income, 1), scale = Math.max(inc, st.spent + st.left);
+    const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
+    const mix = `
       <section class="section rv" style="--i:${i++}">
-        <div class="sec-head"><h2>Money mix</h2><span class="aside">${inr(st.income)} take-home</span></div>
-        <div class="pane chart-card donut-card">
-          <svg class="donut-svg" viewBox="0 0 128 128" role="img" aria-label="Money mix: Needs ${inr(nSpent)}, Wants ${inr(wSpent)}, ${st.onTrack < 0 ? `Over by ${inr(-st.onTrack)}` : `Saving ${inr(saveAmt)}`}">
-            <circle class="d-track" cx="64" cy="64" r="${R}"/>
-            <g transform="rotate(-90 64 64)">${arcs}</g>
-            <text class="d-center-v" x="64" y="60" text-anchor="middle">${compactInr(st.spent)}</text>
-            <text class="d-center-k" x="64" y="76" text-anchor="middle">spent</text>
-          </svg>
-          <div class="donut-leg">
-            ${donutSegs.map(s => `<div class="d-row"><span class="d-lbl"><i class="${s.sw}"></i>${s.label}</span><span class="d-val num"><b>${inr(s.val)}</b><small>${pct(s.val, st.income)}%</small></span></div>`).join('')}
+        <div class="sec-head"><h2>Where the money goes</h2><span class="aside">${inr(st.income)} take-home</span></div>
+        <div class="pane chart-card">
+          <div class="flow" role="img" aria-label="Bills ${inr(billsSpent)}, everyday ${inr(flexSpent)}, still planned ${inr(st.left)}, ${shortfall ? `over take-home by ${inr(shortfall)}` : `saving ${inr(saveAmt)}`}">
+            ${seg('spent', billsSpent)}${seg('flex', flexSpent)}${seg('planned', st.left)}${seg('save', saveAmt)}
+          </div>
+          <div class="mix-rows">
+            <div><span class="k"><i class="sw-spent"></i>Bills paid</span><b class="num">${inr(billsSpent)}</b><small>${pct(billsSpent, st.income)}%</small></div>
+            <div><span class="k"><i class="sw-flex"></i>Everyday spending</span><b class="num">${inr(flexSpent)}</b><small>${pct(flexSpent, st.income)}%</small></div>
+            ${st.left > 0 ? `<div><span class="k"><i class="sw-plan"></i>Still planned</span><b class="num">${inr(st.left)}</b><small>${pct(st.left, st.income)}%</small></div>` : ''}
+            ${shortfall
+              ? `<div><span class="k"><i class="sw-over"></i>Over take-home</span><b class="num over-t">${inr(shortfall)}</b><small>${pct(shortfall, st.income)}%</small></div>`
+              : `<div><span class="k"><i class="sw-save"></i>${isNow ? 'Saving' : 'Saved'}</span><b class="num">${inr(saveAmt)}</b><small>${savePct}%</small></div>`}
           </div>
         </div>
       </section>`;
 
-    // 2. Cumulative Daily Spend Pace Line/Area Graph
-    const dailyTotals = Array(totalDays + 1).fill(0);
-    st.es.forEach(e => { const d = +e.date.slice(8, 10); if (d >= 1 && d <= totalDays) dailyTotals[d] += e.amount; });
+    // 2. Everyday spending pace against its own budget. Red only when the month is heading over.
+    const daily = Array(totalDays + 1).fill(0);
+    flexEs.forEach(e => { const d = +e.date.slice(8, 10); if (d >= 1 && d <= totalDays) daily[d] += e.amount; });
     const cum = [];
     let running = 0;
-    for (let d = 1; d <= daysElapsed; d++) { running += dailyTotals[d]; cum.push({ d, v: running }); }
-    const planBudget = Math.max(st.planned, 0);
-    const paceMax = Math.max(planBudget, running, 1000) * 1.1;
+    for (let d = 1; d <= daysElapsed; d++) { running += daily[d]; cum.push({ d, v: running }); }
+    const projected = daysElapsed > 0 ? running / daysElapsed * totalDays : running;
+    const paceOver = flexPlan > 0 && (isNow ? (daysElapsed >= 5 && projected > flexPlan * 1.05) : running > flexPlan);
+    const paceMax = Math.max(flexPlan, running, 1000) * 1.1;
     const W = 320, H = 156, pL = 44, pR = 12, pT = 14, pB = 26;
     const xOf = d => pL + ((d - 1) / Math.max(totalDays - 1, 1)) * (W - pL - pR);
     const yOf = v => pT + (1 - Math.min(v / paceMax, 1)) * (H - pT - pB);
     const linePts = cum.map(p => `${xOf(p.d).toFixed(1)},${yOf(p.v).toFixed(1)}`).join(' ');
     const areaPts = cum.length ? `${xOf(1).toFixed(1)},${(H - pB).toFixed(1)} ${linePts} ${xOf(daysElapsed).toFixed(1)},${(H - pB).toFixed(1)}` : '';
-    const expectedNow = planBudget * (daysElapsed / totalDays);
-    const paceOver = planBudget > 0 && running > expectedNow * 1.05;
     const yTicks = [0, 0.5, 1].map(f => ({ y: yOf(paceMax * f), lbl: compactInr(paceMax * f) }));
     const xTicks = [1, 10, 20, totalDays];
+    const paceAside = flexPlan <= 0 ? 'no everyday budget set'
+      : paceOver ? (isNow ? `heading for ${inr(projected)}` : `${inr(running - flexPlan)} over`)
+      : isNow ? `on pace for ${inr(projected)}` : 'within budget';
     const paceChart = `
       <section class="section rv" style="--i:${i++}">
-        <div class="sec-head"><h2>Spending pace</h2><span class="aside">${planBudget > 0 ? (paceOver ? 'ahead of budget' : 'within budget pace') : 'cumulative spend'}</span></div>
+        <div class="sec-head"><h2>Everyday spending pace</h2><span class="aside ${paceOver ? 'over-t' : ''}">${paceAside}</span></div>
         <div class="pane chart-card">
-          <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative spending pace: ${inr(running)} spent by day ${daysElapsed} of ${totalDays}${planBudget ? `, compared to ${inr(planBudget)} monthly plan` : ''}">
+          <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Everyday spending: ${inr(running)} by day ${daysElapsed} of ${totalDays}${flexPlan ? ` against a ${inr(flexPlan)} budget` : ''}">
             ${yTicks.map(t => `<line class="c-grid" x1="${pL}" y1="${t.y.toFixed(1)}" x2="${W - pR}" y2="${t.y.toFixed(1)}"/><text class="c-axis" x="${pL - 6}" y="${(t.y + 3.5).toFixed(1)}" text-anchor="end">${t.lbl}</text>`).join('')}
-            ${planBudget > 0 ? `<line class="c-guide" x1="${xOf(1).toFixed(1)}" y1="${yOf(0).toFixed(1)}" x2="${xOf(totalDays).toFixed(1)}" y2="${yOf(planBudget).toFixed(1)}"/>` : ''}
+            ${flexPlan > 0 ? `<line class="c-guide" x1="${xOf(1).toFixed(1)}" y1="${yOf(0).toFixed(1)}" x2="${xOf(totalDays).toFixed(1)}" y2="${yOf(flexPlan).toFixed(1)}"/>` : ''}
             ${areaPts ? `<polygon class="c-area ${paceOver ? 'is-over' : ''}" points="${areaPts}"/>` : ''}
             ${linePts ? `<polyline class="c-line ${paceOver ? 'is-over' : ''}" points="${linePts}"/>` : ''}
             ${cum.length ? `<circle class="c-dot ${paceOver ? 'is-over' : ''}" cx="${xOf(daysElapsed).toFixed(1)}" cy="${yOf(running).toFixed(1)}" r="4"/>` : ''}
             ${xTicks.map(d => `<text class="c-axis" x="${xOf(d).toFixed(1)}" y="${H - 6}" text-anchor="middle">${d === 1 ? 'Day 1' : d}</text>`).join('')}
           </svg>
           <div class="chart-leg">
-            <span><i class="${paceOver ? 'sw-over' : 'sw-save'}"></i>Actual (${inr(running)})</span>
-            ${planBudget > 0 ? `<span><i class="sw-dash"></i>Plan pace (${inr(planBudget)})</span>` : ''}
+            <span><i class="${paceOver ? 'sw-over' : 'sw-save'}"></i>Spent (${inr(running)})</span>
+            ${flexPlan > 0 ? `<span><i class="sw-dash"></i>Even pace to ${inr(flexPlan)}</span>` : ''}
           </div>
+          <p class="chart-note">Bills are left out here, since they are planned. ${inr(billsSpent)} of bills paid in ${mName(viewMonth)}.</p>
         </div>
       </section>`;
 
-    // Snapshot facts
-    const biggest = st.es.reduce((a, b) => (!a || b.amount > a.amount ? b : a), null);
+    // Facts about everyday spending
+    const biggest = flexEs.reduce((a, b) => (!a || b.amount > a.amount ? b : a), null);
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const byDow = [0, 0, 0, 0, 0, 0, 0], dowCounts = [0, 0, 0, 0, 0, 0, 0];
-    st.es.forEach(e => { const d = new Date(e.date + 'T00:00:00').getDay(); byDow[d] += e.amount; dowCounts[d] += 1; });
+    flexEs.forEach(e => { const d = new Date(e.date + 'T00:00:00').getDay(); byDow[d] += e.amount; dowCounts[d] += 1; });
     let peakDow = -1, peakAmt = 0;
     byDow.forEach((v, idx) => { if (v > peakAmt) { peakAmt = v; peakDow = idx; } });
-    const avgDaily = st.spent / daysElapsed;
-    const avgSpend = st.es.length ? st.spent / st.es.length : 0;
-
     const facts = `
       <div class="facts rv" style="--i:${i++}">
-        <div class="fact"><span class="k">Daily average</span><span class="v">${inr(avgDaily)}</span><span class="d">across ${plural(daysElapsed, 'day')}${isNow ? ` of ${totalDays}` : ''}</span></div>
-        <div class="fact"><span class="k">Spends logged</span><span class="v">${st.es.length}</span><span class="d">${st.es.length ? `avg ${inr(avgSpend)} per spend` : 'none logged yet'}</span></div>
-        <div class="fact"><span class="k">Biggest spend</span><span class="v">${biggest ? inrX(biggest.amount) : 'None'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'no spends yet'}</span></div>
-        <div class="fact"><span class="k">Heaviest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : 'None'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} total` : 'no spends yet'}</span></div>
+        <div class="fact"><span class="k">Everyday, per day</span><span class="v">${inr(flexSpent / daysElapsed)}</span><span class="d">over ${plural(daysElapsed, 'day')}${isNow ? ` of ${totalDays}` : ''}</span></div>
+        <div class="fact"><span class="k">Everyday spends</span><span class="v">${flexEs.length}</span><span class="d">${flexEs.length ? `${inr(flexSpent / flexEs.length)} each on average` : 'none logged yet'}</span></div>
+        <div class="fact"><span class="k">Biggest everyday spend</span><span class="v">${biggest ? inrX(biggest.amount) : 'None'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'nothing logged yet'}</span></div>
+        <div class="fact"><span class="k">Busiest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : 'None'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} across the month` : 'nothing logged yet'}</span></div>
       </div>`;
 
-    // 3. Spending by Day of Week Vertical Column Chart (tap a day to inspect)
+    // 3. Day of week, everyday spending only. The peak is drawn in ink, not the "good" green.
     const dowMax = Math.max(peakAmt, 1);
     const dW = 320, dH = 136, dTop = 22, dBot = 24, dPlotH = dH - dTop - dBot;
     const dowCols = byDow.map((v, idx) => {
-      const slot = dW / 7;
-      const bw = 22;
-      const x = idx * slot + (slot - bw) / 2;
+      const slot = dW / 7, bw = 22, x = idx * slot + (slot - bw) / 2;
       const bh = v > 0 ? Math.max((v / dowMax) * dPlotH, 4) : 2;
       const y = dTop + (dPlotH - bh);
-      const isSel = selectedDow === idx;
-      const isPeak = idx === peakDow && v > 0;
+      const isSel = selectedDow === idx, isPeak = idx === peakDow && v > 0;
       return `<g class="c-hit" data-act="pick-dow" data-dow="${idx}" role="button" tabindex="0" aria-pressed="${isSel}" aria-label="${dayNames[idx]}: ${inr(v)} across ${plural(dowCounts[idx], 'spend')}">
-        <rect class="c-hit-bg ${isSel ? 'is-sel' : ''}" x="${(idx * slot + 2).toFixed(1)}" y="4" width="${(slot - 4).toFixed(1)}" height="${dH - 8}" rx="8"/>
+        <rect class="c-hit-bg ${isSel ? 'is-sel' : ''}" x="${(idx * slot + 1).toFixed(1)}" y="2" width="${(slot - 2).toFixed(1)}" height="${dH - 4}" rx="8"/>
         ${v > 0 ? `<text class="c-val ${isSel || isPeak ? 'is-peak' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle">${compactInr(v)}</text>` : ''}
         <rect class="c-col ${v === 0 ? 'is-zero' : isSel || isPeak ? 'is-peak' : ''}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" rx="5"/>
         <text class="c-axis ${isSel ? 'is-sel' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${dH - 6}" text-anchor="middle">${dayShort[idx]}</text>
@@ -904,14 +909,14 @@
     }).join('');
     const dowNote = selectedDow >= 0
       ? (dowCounts[selectedDow]
-        ? `<b>${dayNames[selectedDow]}</b>: ${inrX(byDow[selectedDow])} across ${plural(dowCounts[selectedDow], 'spend')} (avg ${inr(byDow[selectedDow] / dowCounts[selectedDow])})`
-        : `<b>${dayNames[selectedDow]}</b>: no spends logged`)
-      : (peakDow >= 0 ? 'Tap any day to inspect its breakdown' : 'Log spends to see weekday patterns');
+        ? `<b>${dayNames[selectedDow]}</b>: ${inrX(byDow[selectedDow])} across ${plural(dowCounts[selectedDow], 'spend')}, ${inr(byDow[selectedDow] / dowCounts[selectedDow])} each on average.`
+        : `<b>${dayNames[selectedDow]}</b>: nothing logged.`)
+      : (peakDow >= 0 ? 'Tap a day to see its total.' : 'Log everyday spends to see weekday patterns.');
     const dowChart = `
       <section class="section rv" style="--i:${i++}">
-        <div class="sec-head"><h2>By day of week</h2><span class="aside">${peakDow >= 0 ? `peaks on ${dayNames[peakDow]}` : 'no spends yet'}</span></div>
+        <div class="sec-head"><h2>Everyday spending by weekday</h2><span class="aside">${peakDow >= 0 ? `most on ${dayNames[peakDow]}` : ''}</span></div>
         <div class="pane chart-card">
-          <svg class="chart-svg" viewBox="0 0 ${dW} ${dH}" role="img" aria-label="Spending by day of week${peakDow >= 0 ? `, highest on ${dayNames[peakDow]} at ${inr(peakAmt)}` : ''}">
+          <svg class="chart-svg" viewBox="0 0 ${dW} ${dH}" role="img" aria-label="Everyday spending by weekday${peakDow >= 0 ? `, highest on ${dayNames[peakDow]} at ${inr(peakAmt)}` : ''}">
             <line class="c-grid" x1="6" y1="${dTop + dPlotH}" x2="${dW - 6}" y2="${dTop + dPlotH}"/>
             ${dowCols}
           </svg>
@@ -919,37 +924,35 @@
         </div>
       </section>`;
 
-    // Top spending categories (tappable to jump to filtered Activity)
-    const catList = S.items.map(it => ({ id: it.id, name: it.name, spent: st.by[it.id] || 0, planned: it.planned }))
-      .filter(c => c.spent > 0);
-    if (st.other > 0) catList.push({ id: 'other', name: 'Other (unplanned)', spent: st.other, planned: 0 });
-    catList.sort((a, b) => b.spent - a.spent);
-    const maxCat = catList.length ? catList[0].spent : 1;
-    const topCats = catList.length
-      ? `<div class="list">${catList.map(c => {
+    // Categories: everyday ones plus unplanned, bar = spent against plan (as on Home), top 5 first
+    const cats = S.items.filter(it => !it.fixed).map(it => ({ id: it.id, name: it.name, spent: st.by[it.id] || 0, planned: it.planned })).filter(c => c.spent > 0);
+    if (st.other > 0) cats.push({ id: 'other', name: 'Not in your plan', spent: st.other, planned: 0 });
+    cats.sort((a, b) => b.spent - a.spent);
+    const shownCats = insAllCats ? cats : cats.slice(0, 5);
+    const topCats = cats.length
+      ? `<div class="list">${shownCats.map(c => {
           const over = c.planned > 0 && c.spent > c.planned;
-          const share = pct(c.spent, st.spent);
-          return `<button class="cat" data-act="insight-filter" data-f="${c.id}" aria-label="${esc(c.name)}: ${inrX(c.spent)}, ${share}% of spending. Tap to view in Activity">
+          const w = c.planned > 0 ? Math.min(c.spent / c.planned * 100, 100) : 100;
+          return `<button class="cat" data-act="insight-filter" data-f="${c.id}" aria-label="${esc(c.name)}: ${inrX(c.spent)}${c.planned ? ` of ${inr(c.planned)}` : ''}. Tap to see these spends">
             <span class="name">${esc(c.name)}</span>
-            <span class="left ${over ? 'over-t' : ''}">${inrX(c.spent)} <small>${share}%</small></span>
-            <span class="bar ${over ? 'is-over' : ''}"><i style="--w:${c.spent / maxCat * 100}%"></i></span>
-            <span class="meta">${c.planned > 0 ? (over ? `${inrX(c.spent - c.planned)} over ${inr(c.planned)} plan` : `${inrX(c.spent)} of ${inr(c.planned)} plan`) : 'Not in your monthly plan'}</span>
+            <span class="left ${over ? 'over-t' : ''}">${inrX(c.spent)}</span>
+            <span class="bar ${over || !c.planned ? 'is-over' : ''}"><i style="--w:${w}%"></i></span>
+            <span class="meta">${c.planned > 0 ? (over ? `${inrX(c.spent - c.planned)} over the ${inr(c.planned)} plan` : `${pct(c.spent, c.planned)}% of the ${inr(c.planned)} plan`) : c.id === 'other' ? 'spends with no budget line' : 'no monthly amount set'}</span>
           </button>`;
-        }).join('')}</div>`
-      : `<div class="list"><div class="empty-state"><strong>No spending insights yet</strong>Log spends in ${mName(viewMonth)} to see your top categories and habits.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
+        }).join('')}${cats.length > 5 ? `<button class="add-line" data-act="ins-cats">${insAllCats ? 'Show the top 5' : `Show all ${cats.length}`}</button>` : ''}</div>`
+      : `<div class="list"><div class="empty-state"><strong>No everyday spends yet</strong>Log spends in ${mName(viewMonth)} to see where everyday money goes.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
 
-    // 4. 6-Month Spent vs. Saved Grouped Bar Graph (tap a month to switch Insights to it)
+    // 4. Monthly trend (tap a month to switch to it)
     const nowIdx = mIdx(thisMonth()), vmIdx = mIdx(viewMonth);
     const trendEnd = nowIdx - vmIdx < 6 ? nowIdx : vmIdx;
     const trendStart = Math.max(mIdx(firstMonth()), trendEnd - 5);
     const trendMonths = [];
     for (let k = trendStart; k <= trendEnd; k++) trendMonths.push(mKey(k));
-    const trendRows = trendMonths.map(m => { const s = stats(m); return { m, spent: s.spent, saved: s.onTrack, income: s.income }; });
+    const trendRows = trendMonths.map(m => { const s2 = stats(m); return { m, spent: s2.spent, saved: s2.onTrack }; });
     const maxBar = Math.max(1, ...trendRows.map(r => Math.max(r.spent, Math.abs(r.saved))));
-    const avgTrendSpend = sum(trendRows, r => r.spent) / Math.max(trendRows.length, 1);
-    const avgTrendSave = sum(trendRows, r => r.saved) / Math.max(trendRows.length, 1);
-    const tW = 320, tH = 158, tL = 44, tR = 10, tT = 16, tB = 26, tPlotH = tH - tT - tB;
-    const tPlotW = tW - tL - tR;
+    const avgSpend = sum(trendRows, r => r.spent) / Math.max(trendRows.length, 1);
+    const avgSave = sum(trendRows, r => r.saved) / Math.max(trendRows.length, 1);
+    const tW = 320, tH = 158, tL = 44, tR = 10, tT = 16, tB = 26, tPlotH = tH - tT - tB, tPlotW = tW - tL - tR;
     const tSlot = tPlotW / Math.max(trendRows.length, 1);
     const tBw = Math.min(16, Math.max(8, (tSlot - 14) / 2));
     const tTicks = [0, 0.5, 1].map(f => ({ y: tT + (1 - f) * tPlotH, lbl: compactInr(maxBar * f) }));
@@ -957,9 +960,9 @@
       const cx = tL + idx * tSlot + tSlot / 2;
       const sh = r.spent > 0 ? Math.max((r.spent / maxBar) * tPlotH, 3) : 2;
       const vh = Math.abs(r.saved) > 0 ? Math.max((Math.abs(r.saved) / maxBar) * tPlotH, 3) : 2;
-      const lbl = mName(r.m).slice(0, 3) + (r.m.slice(0, 4) !== thisMonth().slice(0, 4) ? ` '${r.m.slice(2, 4)}` : '');
+      const lbl = MONTHS[+r.m.slice(5) - 1].slice(0, 3) + (r.m.slice(0, 4) !== thisMonth().slice(0, 4) ? ` ${r.m.slice(2, 4)}` : '');
       const isCur = r.m === viewMonth;
-      return `<g class="c-hit" data-act="pick-trend" data-m="${r.m}" role="button" tabindex="0" aria-pressed="${isCur}" aria-label="${monthLabel(r.m)}: spent ${inr(r.spent)}, saved ${inr(r.saved)}">
+      return `<g class="c-hit" data-act="pick-trend" data-m="${r.m}" role="button" tabindex="0" aria-pressed="${isCur}" aria-label="${monthLabel(r.m)}: spent ${inr(r.spent)}, ${r.saved < 0 ? `over by ${inr(-r.saved)}` : `saved ${inr(r.saved)}`}">
         <rect class="c-hit-bg ${isCur ? 'is-sel' : ''}" x="${(tL + idx * tSlot + 3).toFixed(1)}" y="6" width="${Math.max(tSlot - 6, 20).toFixed(1)}" height="${tH - 10}" rx="8"/>
         <rect class="c-col ${r.spent === 0 ? 'is-zero' : ''}" x="${(cx - tBw - 1.5).toFixed(1)}" y="${(tT + tPlotH - sh).toFixed(1)}" width="${tBw}" height="${sh.toFixed(1)}" rx="4"/>
         <rect class="c-col ${r.saved < 0 ? 'is-over' : 'is-save'}" x="${(cx + 1.5).toFixed(1)}" y="${(tT + tPlotH - vh).toFixed(1)}" width="${tBw}" height="${vh.toFixed(1)}" rx="4"/>
@@ -968,37 +971,33 @@
     }).join('');
     const trendHtml = `
       <div class="pane chart-card">
-        <svg class="chart-svg" viewBox="0 0 ${tW} ${tH}" role="img" aria-label="Monthly spent versus saved trend across ${plural(trendRows.length, 'month')}">
+        <svg class="chart-svg" viewBox="0 0 ${tW} ${tH}" role="img" aria-label="Spent and saved over ${plural(trendRows.length, 'month')}">
           ${tTicks.map(t => `<line class="c-grid" x1="${tL}" y1="${t.y.toFixed(1)}" x2="${tW - tR}" y2="${t.y.toFixed(1)}"/><text class="c-axis" x="${tL - 6}" y="${(t.y + 3.5).toFixed(1)}" text-anchor="end">${t.lbl}</text>`).join('')}
           ${tBars}
         </svg>
         <div class="chart-leg">
-          <span><i class="sw-spent"></i>Avg spent ${inr(avgTrendSpend)}</span>
-          <span><i class="sw-save"></i>Avg saved ${inr(avgTrendSave)}</span>
+          <span><i class="sw-spent"></i>Spent, ${inr(avgSpend)} a month on average</span>
+          <span><i class="sw-save"></i>Saved, ${inr(avgSave)} a month on average</span>
         </div>
-        <p class="chart-note"><b>${mName(viewMonth)}</b>: ${inr(st.spent)} spent, ${st.onTrack < 0 ? `${inr(-st.onTrack)} over` : `${inr(st.onTrack)} saved`}${trendRows.length > 1 ? ' · tap any month to view' : ''}</p>
+        <p class="chart-note"><b>${mName(viewMonth)}</b>: ${inr(st.spent)} spent, ${shortfall ? `${inr(shortfall)} over take-home` : `${inr(saveAmt)} ${isNow ? 'on track to save' : 'saved'}`}.${trendRows.length > 1 ? ' Tap a month to open it.' : ''}</p>
       </div>`;
 
-    // Rule-based watchouts & highlights
+    // Highlights, one line per point; like-for-like days when comparing with last month
     const notes = [];
-    const overCats = S.items.map(it => ({ name: it.name, over: (st.by[it.id] || 0) - it.planned })).filter(x => x.over > 0).sort((a, b) => b.over - a.over);
-    if (overCats.length) {
-      const top = overCats[0];
-      notes.push({ warn: true, text: `<b>${esc(top.name)}</b> is ${inrX(top.over)} over budget${overCats.length > 1 ? `, along with ${plural(overCats.length - 1, 'other category', 'other categories')}` : ''}.` });
-    }
+    S.items.map(it => ({ it, over: (st.by[it.id] || 0) - it.planned })).filter(x => x.over > 0).sort((a, b) => b.over - a.over).slice(0, 3)
+      .forEach(x => notes.push({ warn: true, text: `<b>${esc(x.it.name)}</b> is ${inrX(x.over)} over its ${inr(x.it.planned)} plan.` }));
+    if (st.other > 0) notes.push({ warn: true, text: `<b>${inrX(st.other)}</b> spent on things that are not in your plan.` });
     if (isNow) {
-      const near = S.items.filter(it => !it.fixed && it.planned > 0 && (st.by[it.id] || 0) < it.planned && (st.by[it.id] || 0) / it.planned >= 0.8);
-      if (near.length) notes.push({ warn: false, text: `<b>${esc(near.map(x => x.name).join(', '))}</b> ${near.length === 1 ? 'is' : 'are'} above 80% of budget with ${plural(totalDays - daysElapsed + 1, 'day')} left.` });
+      S.items.filter(it => !it.fixed && it.planned > 0 && (st.by[it.id] || 0) < it.planned && (st.by[it.id] || 0) / it.planned >= 0.8).slice(0, 3)
+        .forEach(it => notes.push({ warn: false, text: `<b>${esc(it.name)}</b> has used ${pct(st.by[it.id], it.planned)}% of its plan, with ${plural(totalDays - daysElapsed + 1, 'day')} left.` }));
     }
-    if (st.spent > 0) {
-      const fixedSpent = sum(S.items.filter(x => x.fixed), it => st.by[it.id] || 0);
-      const fixedPct = pct(fixedSpent, st.spent);
-      notes.push({ warn: false, text: `<b>${fixedPct}%</b> of spending went to fixed bills (${inr(fixedSpent)}), and <b>${100 - fixedPct}%</b> to flexible spending (${inr(st.spent - fixedSpent)}).` });
-    }
-    if (prevSt && prevSt.spent > 0 && st.spent > 0) {
-      const delta = st.spent - prevSt.spent;
-      if (Math.abs(delta) >= 100) {
-        notes.push({ warn: delta > 0, text: `Total spending is <b>${inr(Math.abs(delta))} ${delta > 0 ? 'higher' : 'lower'}</b> than ${mName(prevM)} (${inr(prevSt.spent)}).` });
+    if (prevSt) {
+      const cut = isNow ? daysElapsed : 31;
+      const upTo = (m, n) => sum(S.entries.filter(e => e.date.slice(0, 7) === m && +e.date.slice(8, 10) <= n && !isBill(e.itemId)), e => e.amount);
+      const nowFlex = upTo(viewMonth, cut), prevFlex = upTo(prevM, cut);
+      if (prevFlex > 0 && nowFlex > 0) {
+        const d = nowFlex - prevFlex, rel = Math.round(Math.abs(d) / prevFlex * 100);
+        if (rel >= 5) notes.push({ warn: d > 0 && rel >= 10, text: `Everyday spending is <b>${inr(Math.abs(d))} ${d > 0 ? 'higher' : 'lower'}</b> than ${isNow ? `the first ${plural(cut, 'day')} of ` : ''}${mName(prevM)}, ${rel}% ${d > 0 ? 'more' : 'less'}.` });
       }
     }
     const notesHtml = notes.length ? `<section class="section rv" style="--i:${i++}">
@@ -1008,9 +1007,15 @@
 
     return `
       <header class="top rv"><div><h1>Insights</h1><p>${monthLabel(viewMonth)}</p></div>${stepper()}</header>
-      ${hero}${donutHtml}${paceChart}${facts}${notesHtml}${dowChart}
-      <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Top categories</h2><span class="aside">${catList.length ? 'tap to inspect' : ''}</span></div>${topCats}</section>
-      <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Monthly trend</h2><span class="aside">spent vs saved</span></div>${trendHtml}</section>`;
+      ${hero}
+      <div class="ins-grid">
+        <div class="ins-col">${mix}${notesHtml}${facts}</div>
+        <div class="ins-col">${paceChart}${dowChart}</div>
+      </div>
+      <div class="ins-grid">
+        <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Everyday categories</h2><span class="aside">${cats.length ? 'tap to see spends' : ''}</span></div>${topCats}</section>
+        <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Month by month</h2><span class="aside">spent and saved</span></div>${trendHtml}</section>
+      </div>`;
   }
 
   /* ================= render ================= */
@@ -1040,6 +1045,7 @@
       window.scrollTo({ top: 0, behavior: 'smooth' }); return;
     }
     if (v === 'goals') goalId = null;
+    if (view === 'activity' && v !== 'activity') { searchQ = ''; searchAll = false; }
     const order = NAV.map(([k]) => k), dir = Math.sign(order.indexOf(v) - order.indexOf(view));
     view = v; window.scrollTo(0, 0); render(true, dir);
   }
@@ -1141,15 +1147,17 @@
     if (amount <= 0 || !sh.item) { const a = $('#fAmount'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake'); haptic(); return; }
     const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date > todayISO() ? todayISO() : sh.date;
     const existing = sh.editing && S.entries.find(x => x.id === sh.editing);
-    const before = JSON.stringify(S);
+    const before = JSON.stringify(S), monthBefore = viewMonth;
     if (existing) { Object.assign(existing, { itemId, amount, note, date }); delete existing.via; }
     else S.entries.push({ id: uid(), itemId, amount, note, date, at: Date.now() });
     save();
     haptic('MEDIUM');
     closeSheet();
-    viewMonth = date.slice(0, 7);
+    if (!searchAll) viewMonth = date.slice(0, 7);
+    // A new spend must be visible: drop a search or filter that would hide it.
+    if (!existing && (searchQ || filter !== 'all')) { searchQ = ''; filter = 'all'; }
     render();
-    toast(existing ? 'Spend updated' : `${inrX(amount)} added to ${itemName(itemId)}`, () => { S = JSON.parse(before); save({ force: true }); render(); });
+    toast(existing ? 'Spend updated' : `${inrX(amount)} added to ${itemName(itemId)}`, () => { S = JSON.parse(before); viewMonth = monthBefore; save({ force: true }); render(); });
   });
 
   // Swipe the sheet down to close it
@@ -1192,10 +1200,10 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.classList.remove('show'); undoFn = null; }, undo ? 5000 : 2400);
   }
-  function withUndo(msg, change) {
+  function withUndo(msg, change, afterUndo) {
     const before = JSON.stringify(S);
     change(); save({ force: true }); render();
-    toast(msg, () => { S = JSON.parse(before); save({ force: true }); render(); });
+    toast(msg, () => { S = JSON.parse(before); if (afterUndo) afterUndo(); save({ force: true }); render(); });
   }
 
   /* ================= actions ================= */
@@ -1212,6 +1220,7 @@
   }
   // Restores are checked and shown first, and the current data is backed up before it is replaced.
   let pendingRestore = null;
+  const unreadableRaw = () => { try { return localStorage.getItem(KEY + '.unreadable'); } catch (e) { return null; } };
   function restoreFrom(raw) {
     let s; try { s = JSON.parse(raw); } catch (e) { toast('That is not a Nest backup'); return; }
     if (!valid(s)) { toast('That is not a Nest backup'); return; }
@@ -1267,9 +1276,10 @@
     filter: t => { filter = t.dataset.f; render(); },
     'clear-search': () => { searchQ = ''; const inp = $('#actSearch'); if (inp) { inp.value = ''; inp.focus(); } const clr = $('#actClear'); if (clr) clr.hidden = true; const b = $('#actBody'); if (b) b.innerHTML = activityBody(); },
     'toggle-scope': () => { searchAll = !searchAll; haptic(); render(); },
-    'pick-dow': t => { const d = +t.dataset.dow; selectedDow = selectedDow === d ? -1 : d; haptic(); render(); },
+    'pick-dow': t => { const d = +t.dataset.dow; selectedDow = selectedDow === d ? -1 : d; haptic(); const y = window.scrollY; render(); window.scrollTo(0, y); const f = document.querySelector(`[data-act="pick-dow"][data-dow="${d}"]`); if (f) f.focus({ preventScroll: true }); },
+    'ins-cats': () => { insAllCats = !insAllCats; const y = window.scrollY; render(); window.scrollTo(0, y); },
     'pick-trend': t => { const m = t.dataset.m; if (!isMonth(m) || m === viewMonth) return; const dir = m < viewMonth ? -1 : 1; viewMonth = m; selectedDow = -1; haptic(); render(true, dir); },
-    'insight-filter': t => { filter = t.dataset.f; searchQ = ''; searchAll = false; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
+    'insight-filter': t => { filter = t.dataset.f; insAllCats = false; searchQ = ''; searchAll = false; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
     move: () => {
       const amount = toNum($('#moveAmt').value); if (amount <= 0) { $('#moveAmt').focus(); return; }
       const g = goalOf(moveGoal) || S.goals[0]; if (!g) return;
@@ -1306,7 +1316,7 @@
       const g = goalOf(t.dataset.gid); if (!g) return;
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = `Tap again to delete ${g.name}`; setTimeout(() => { if (t.isConnected) { t.dataset.armed = ''; t.textContent = 'Delete this goal'; } }, 4000); return; }
       goalId = null;
-      withUndo(`${g.name} deleted`, () => { S.goals = S.goals.filter(x => x.id !== g.id); });
+      withUndo(`${g.name} deleted`, () => { S.goals = S.goals.filter(x => x.id !== g.id); }, () => { goalId = g.id; });
     },
     'backup-now': async t => {
       if (!NB) return;
@@ -1322,9 +1332,10 @@
       const next = pendingRestore; pendingRestore = null;
       await snapshot();
       goalId = null;
-      withUndo('Backup restored', () => { S = next; });
+      withUndo('Backup restored', () => { S = next; viewMonth = thisMonth(); try { localStorage.removeItem(KEY + '.unreadable'); } catch (e) { /* ignore */ } });
     },
     'restore-cancel': () => { pendingRestore = null; render(); },
+    'restore-unreadable': () => { const raw = unreadableRaw(); if (raw) restoreFrom(raw); },
     toggle: t => {
       const k = t.dataset.key; open[k] = !open[k];
       const sec = t.closest('.disclose'); sec.classList.toggle('open', open[k]); t.setAttribute('aria-expanded', open[k]);
@@ -1339,6 +1350,12 @@
     },
     'del-item': t => {
       const it = itemOf(t.dataset.id); if (!it) return;
+      const n = S.entries.filter(e => e.itemId === it.id).length;
+      if (n && t.dataset.armed !== '1') {
+        t.dataset.armed = '1'; t.textContent = `Tap again: ${plural(n, 'spend')} become Unplanned`;
+        setTimeout(() => { if (t.isConnected) { t.dataset.armed = ''; t.textContent = 'Remove'; } }, 4000);
+        return;
+      }
       withUndo(`${it.name} removed`, () => { S.items = S.items.filter(i => i.id !== it.id); });
     },
     'add-income': () => {
@@ -1410,7 +1427,7 @@
       if (d.k === 'amount') row.amount = Math.max(toNum(el.value), 0);
       else {
         if (!/^\d{4}-\d{2}$/.test(el.value)) return;
-        if (S.incomes.some(r => r !== row && r.from === el.value)) { toast(`There is already a salary line for ${monthLabel(el.value)}`); return; }
+        if (S.incomes.some(r => r !== row && r.from === el.value)) { toast(`There is already a salary line for ${monthLabel(el.value)}`); el.value = row.from; return; }
         row.from = el.value;
         $$('[data-from]', el.closest('.inc')).forEach(x => { x.dataset.from = el.value; });
       }
@@ -1418,7 +1435,7 @@
     } else if (d.move) {
       const g = goalOf(d.gid); const m = g && g.moves.find(x => x.id === d.move); if (!m) return;
       if (d.k === 'amount') m.amount = Math.min(Math.max(toNum(el.value), 0), 1e12);
-      else if (/^\d{4}-\d{2}$/.test(el.value)) { if (el.value > thisMonth()) { toast('Deposits can only be for this month or earlier'); return; } m.month = el.value; } else return;
+      else if (/^\d{4}-\d{2}$/.test(el.value)) { if (el.value > thisMonth()) { toast('Deposits can only be for this month or earlier'); el.value = m.month; return; } m.month = el.value; } else return;
       save({ soft: true }); refreshGoal(g);
       const t = $('#depTotal'); if (t) t.textContent = inr(sum(g.moves, x => x.amount));
     } else if (d.item && d.k) {
@@ -1476,6 +1493,12 @@
   let wide = matchMedia('(min-width: 960px)').matches;
   window.addEventListener('resize', () => { const w = matchMedia('(min-width: 960px)').matches; if (w !== wide) { wide = w; renderSide(); } });
 
+  // When a number field loses focus, show the value actually kept (limits may have applied).
+  document.addEventListener('change', e => {
+    const el = e.target, d = el.dataset;
+    if (el.type !== 'number' || !d.g || !d.gid) return;
+    const g = goalOf(d.gid); if (g && typeof g[d.g] === 'number') el.value = g[d.g];
+  });
   document.addEventListener('change', e => {
     if (e.target.id !== 'restoreFile' || !e.target.files || !e.target.files[0]) return;
     const r = new FileReader();
@@ -1532,5 +1555,6 @@
   }
 
   render(true);
+  if (bootFellBack && unreadableRaw()) setTimeout(() => toast('Some saved data could not be read. See Plan, Backup.'), 600);
   reconcile();
 })();
