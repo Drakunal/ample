@@ -1,5 +1,8 @@
 {
   "appId": "com.drakunal.nest",
   "appName": "Nest",
-  "webDir": "www"
+  "webDir": "www",
+  "android": {
+    "webContentsDebuggingEnabled": true
+  }
 }
