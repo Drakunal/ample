@@ -21,6 +21,11 @@ public class AddSpendTileService extends TileService {
 
     @Override
     public void onClick() {
+        // On the lock screen, ask to unlock first so the sheet does not open behind the keyguard.
+        if (isLocked()) unlockAndRun(this::launch); else launch();
+    }
+
+    private void launch() {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("nest://add"), this, MainActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (Build.VERSION.SDK_INT >= 34) {

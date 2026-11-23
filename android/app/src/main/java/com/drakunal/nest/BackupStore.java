@@ -7,9 +7,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -17,16 +19,23 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
- * Keeps a copy of the app's data in private storage (written on every save from the web layer)
- * and copies it into Documents/Nest as dated backup files, keeping the newest KEEP of them.
+ * Keeps a copy of the app's data in private storage (written by the web layer on every save)
+ * and copies it into Documents/Nest as dated backup files.
+ *
+ * Safety rules:
+ *  - a copy with spends is never replaced by an empty one unless the app says so (restore, start over);
+ *  - an unchanged copy is not written again, so history reaches further back;
+ *  - the newest KEEP files are kept, plus the first backup of every month, forever.
  */
 final class BackupStore {
     static final String STATE = "nest-state.json";
@@ -35,9 +44,18 @@ final class BackupStore {
     static final int KEEP = 30;
     private static final String PREFS = "nest_backup";
 
+    static final class NothingToBackUp extends IOException {
+        NothingToBackUp() { super("Nothing to back up yet"); }
+    }
+
     private BackupStore() {}
 
-    static synchronized void writeState(Context c, String json) throws IOException {
+    /** Returns false (and writes nothing) if this would replace a copy that has spends with one that has none. */
+    static synchronized boolean writeState(Context c, String json, boolean force) throws IOException {
+        if (!force) {
+            String old = readState(c);
+            if (old != null && countEntries(old) > 0 && countEntries(json) == 0) return false;
+        }
         File tmp = new File(c.getFilesDir(), STATE + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(json.getBytes(StandardCharsets.UTF_8));
@@ -45,6 +63,7 @@ final class BackupStore {
         }
         File dst = new File(c.getFilesDir(), STATE);
         if (!tmp.renameTo(dst)) throw new IOException("Could not save state");
+        return true;
     }
 
     static synchronized String readState(Context c) throws IOException {
@@ -62,64 +81,93 @@ final class BackupStore {
         return new String(b, StandardCharsets.UTF_8);
     }
 
-    static synchronized String backup(Context c) throws IOException {
+    private static int countEntries(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            JSONArray e = o.optJSONArray("entries");
+            JSONArray g = o.optJSONArray("goals");
+            return (e == null ? 0 : e.length()) + (g == null ? 0 : g.length());
+        } catch (Exception ex) {
+            return 0;
+        }
+    }
+
+    /** Writes a dated backup. Returns the file name, or null if nothing changed since the last one. */
+    static synchronized String backup(Context c, boolean evenIfUnchanged) throws IOException {
         String json = readState(c);
-        if (json == null || json.isEmpty()) throw new IOException("Nothing to back up yet");
+        if (json == null || json.isEmpty()) throw new NothingToBackUp();
         byte[] data = json.getBytes(StandardCharsets.UTF_8);
+        String hash = sha256(data);
+        SharedPreferences p = prefs(c);
+        if (!evenIfUnchanged && hash.equals(p.getString("hash", ""))) {
+            p.edit().putLong("last", System.currentTimeMillis()).commit();
+            return null;
+        }
         String name = PREFIX + new SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(new Date()) + ".json";
 
-        if (Build.VERSION.SDK_INT >= 29) {
-            ContentResolver cr = c.getContentResolver();
-            Uri collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
-            ContentValues v = new ContentValues();
-            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-            v.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/" + DIR);
-            v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-            Uri uri = cr.insert(collection, v);
-            if (uri == null) throw new IOException("Could not create the backup file");
+        ContentResolver cr = c.getContentResolver();
+        Uri collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/" + DIR);
+        v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri uri = cr.insert(collection, v);
+        if (uri == null) throw new IOException("Could not create the backup file");
+        try {
             try (OutputStream out = cr.openOutputStream(uri)) {
                 if (out == null) throw new IOException("Could not open the backup file");
                 out.write(data);
-            } catch (IOException e) {
-                cr.delete(uri, null, null);
-                throw e;
             }
             ContentValues done = new ContentValues();
             done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            cr.update(uri, done, null, null);
-            prune(cr, collection);
-        } else {
-            File dir = new File(c.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), DIR);
-            if (!dir.exists() && !dir.mkdirs()) throw new IOException("Could not create the backup folder");
-            try (FileOutputStream out = new FileOutputStream(new File(dir, name))) {
-                out.write(data);
-            }
-            File[] files = dir.listFiles((d, n) -> n.startsWith(PREFIX));
-            if (files != null && files.length > KEEP) {
-                Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
-                for (int i = KEEP; i < files.length; i++) //noinspection ResultOfMethodCallIgnored
-                    files[i].delete();
-            }
+            if (cr.update(uri, done, null, null) != 1) throw new IOException("Could not finish the backup file");
+        } catch (Exception e) {
+            try { cr.delete(uri, null, null); } catch (Exception ignored) { }
+            throw e instanceof IOException ? (IOException) e : new IOException(e.getMessage(), e);
         }
+        prune(cr, collection);
 
-        prefs(c).edit().putLong("last", System.currentTimeMillis()).putString("file", name).apply();
+        p.edit().putLong("last", System.currentTimeMillis()).putString("file", name).putString("hash", hash).commit();
         return name;
     }
 
+    /** Keeps the newest KEEP backups and the first backup of every month. */
     private static void prune(ContentResolver cr, Uri collection) {
         String[] proj = { MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME };
         String sel = MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ?";
         String[] args = { Environment.DIRECTORY_DOCUMENTS + "/" + DIR + "/", PREFIX + "%" };
-        List<Long> ids = new ArrayList<>();
+        List<long[]> rows = new ArrayList<>();
+        List<String> names = new ArrayList<>();
         try (Cursor cur = cr.query(collection, proj, sel, args, MediaStore.MediaColumns.DISPLAY_NAME + " DESC")) {
             if (cur == null) return;
-            while (cur.moveToNext()) ids.add(cur.getLong(0));
+            while (cur.moveToNext()) { rows.add(new long[] { cur.getLong(0) }); names.add(cur.getString(1)); }
         } catch (Exception ignored) {
             return;
         }
-        for (int i = KEEP; i < ids.size(); i++) {
-            try { cr.delete(ContentUris.withAppendedId(collection, ids.get(i)), null, null); } catch (Exception ignored) { }
+        // Oldest file of each month (names sort by date), walking from the oldest end.
+        Set<String> keepMonthly = new HashSet<>();
+        Set<String> seenMonths = new HashSet<>();
+        for (int i = names.size() - 1; i >= 0; i--) {
+            String n = names.get(i);
+            if (n == null || n.length() < PREFIX.length() + 7) continue;
+            String month = n.substring(PREFIX.length(), PREFIX.length() + 7);
+            if (seenMonths.add(month)) keepMonthly.add(n);
+        }
+        for (int i = KEEP; i < rows.size(); i++) {
+            if (keepMonthly.contains(names.get(i))) continue;
+            try { cr.delete(ContentUris.withAppendedId(collection, rows.get(i)[0]), null, null); } catch (Exception ignored) { }
+        }
+    }
+
+    private static String sha256(byte[] data) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(data);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : d) sb.append(String.format(Locale.US, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return String.valueOf(data.length);
         }
     }
 

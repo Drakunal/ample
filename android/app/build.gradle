@@ -8,7 +8,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // CI passes the run number so every build can install over the last one.
-        versionCode((System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int)
+        versionCode(100000 + ((System.getenv("GITHUB_RUN_NUMBER") ?: "0") as int))
         versionName "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

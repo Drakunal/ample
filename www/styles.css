@@ -597,3 +597,62 @@ textarea { font: 13px/1.45 ui-monospace, Menlo, monospace; min-height: 88px; res
 .back-link { display: inline-flex; align-items: center; min-height: 32px; margin: -6px 0 6px; font-size: 14px; }
 .paste-restore summary { list-style: none; }
 .paste-restore summary::-webkit-details-marker { display: none; }
+
+/* ================= QA fixes ================= */
+/* Nothing may scroll sideways: a sliding page or a full-bleed row used to push the tab bar off-screen. */
+html, body { overflow-x: clip; }
+main { overflow-x: clip; }
+
+/* Hints carry meaning, so they need readable contrast. */
+.field .hint { color: var(--muted); }
+.seg button { color: var(--ink-2); }
+.side dt small { display: block; font-size: 12px; color: var(--muted); }
+
+/* Comfortable tap targets */
+.pay { height: 44px; }
+.when .chip, #fItems .chip { height: 44px; }
+.back-link { min-height: 44px; margin: -12px 0 0; }
+
+/* Bills: the name opens the sheet so a different amount can be logged */
+.bill .name { background: none; border: 0; padding: 6px 0; text-align: left; color: inherit; border-radius: var(--r-s); }
+.bill .name:active { opacity: .6; }
+
+/* A second, slimmer card for over-budget news under the daily allowance */
+.callout.slim { margin-top: 10px; padding: 12px 16px; display: block; }
+.callout.slim p { text-align: left; color: var(--ink-2); margin: 0; font-size: 13.5px; }
+.callout.slim p b { display: inline; font-size: inherit; color: var(--over); }
+
+/* Add spend button shrinks to a round button while scrolling down, so it covers less */
+.fab { transition: transform .35s var(--spring), opacity .25s, background .2s, padding .3s var(--ease), gap .3s var(--ease); }
+body.scrolled .fab { font-size: 0; gap: 0; padding: 0; width: 56px; justify-content: center; }
+body.scrolled .fab span { width: 16px; height: 16px; }
+body.scrolled .fab span::before { top: 7px; }
+body.scrolled .fab span::after { left: 7px; }
+
+/* Empty meter shows nothing rather than a dot */
+.meter.zero i { min-width: 0; width: 0; }
+
+/* Goals */
+.goal-mini { font-size: 13.5px; color: var(--ink-2); margin: 2px 2px 12px; font-variant-numeric: tabular-nums; }
+input[type="month"] { font-size: 14px; padding-left: 10px; padding-right: 8px; min-width: 0; }
+
+/* Plan amounts look editable */
+.item .iamt { text-decoration: underline dotted var(--line-2); text-underline-offset: 5px; }
+
+/* Restore confirmation and danger zone */
+.restore-confirm { padding: 14px 16px; border-radius: var(--r-s); background: var(--accent-soft); margin-bottom: 14px; }
+.restore-confirm p { font-size: 14px; color: var(--ink-2); margin-bottom: 12px; }
+.restore-confirm b { color: var(--ink); }
+.danger-zone .pane { box-shadow: 0 0 0 1px var(--line); }
+
+/* Sheet: focusable panel, nudge on an empty amount */
+.sheet-panel:focus { outline: none; }
+#fAmount.shake { animation: shake .36s var(--ease); }
+@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+
+/* Desktop: categories wrap in the dialog, nothing hidden off to the side */
+@media (min-width: 960px) {
+  #fItems { overflow: visible; -webkit-mask-image: none; mask-image: none; margin: 0; padding: 0; }
+  #fItems .crow { display: contents; }
+  #fItems { flex-direction: row; flex-wrap: wrap; }
+}

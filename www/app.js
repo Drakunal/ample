@@ -17,13 +17,16 @@
   const addMonths = (k, n) => mKey(mIdx(k) + n);
   const mName = k => MONTHS[+k.slice(5) - 1];
   const monthLabel = k => `${mName(k)} ${k.slice(0, 4)}`;
-  const monthShort = k => `${mName(k).slice(0, 3)} ${k.slice(0, 4)}`;
+  const monthShort = k => (typeof k === 'string' && /^\d{4}-\d{2}$/.test(k)) ? `${mName(k).slice(0, 3)} ${k.slice(0, 4)}` : 'far off';
   const daysInMonth = k => new Date(+k.slice(0, 4), +k.slice(5), 0).getDate();
   const shortDate = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const relDay = iso => iso === todayISO() ? 'Today' : iso === daysAgoISO(1) ? 'Yesterday'
     : new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
   const inr = n => (n < 0 ? '-' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
-  const big = n => Math.abs(n) >= 1e7 ? `₹${+(n / 1e7).toFixed(2)} Cr` : Math.abs(n) >= 1e5 ? `₹${+(n / 1e5).toFixed(2)}L` : inr(n);
+  // Exact amounts keep paise when there are any, for spends the user typed.
+  const inrX = n => { const a = Math.round(Math.abs(n) * 100) / 100; return (n < 0 ? '-' : '') + '₹' + a.toLocaleString('en-IN', { minimumFractionDigits: a % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
+  const lakhWords = n => n >= 1e7 ? `${+(n / 1e7).toFixed(2)} crore` : n >= 1e5 ? `${+(n / 1e5).toFixed(2)} lakh` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)} thousand` : '';
+  const big = n => { const a = Math.abs(n), sg = n < 0 ? '-' : ''; if (a >= 99995 * 100) return `${sg}₹${+(a / 1e7).toFixed(2)} Cr`; if (a >= 99999.5) return `${sg}₹${+(a / 1e5).toFixed(2)}L`; return inr(n); };
   const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
   const sum = (arr, f = x => x) => arr.reduce((a, x) => a + f(x), 0);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,6 +40,8 @@
 
   const Cap = window.Capacitor;
   const haptic = (style = 'LIGHT') => { try { Cap && Cap.Plugins && Cap.Plugins.Haptics && Cap.Plugins.Haptics.impact({ style }); } catch (e) { /* no haptics */ } };
+  let toastTimer, undoFn = null;   // declared early: save() may toast before the rest of the app is set up
+  let lockUntil = 0;               // blocks a second tap from landing on a row that just re-rendered
 
   /* ================= state ================= */
   const DEFAULT_PRICE = 7500000;
@@ -101,36 +106,79 @@
     return s;
   }
 
+  const numOr = (v, d) => (typeof v === 'number' && Number.isFinite(v)) ? v : d;
+  const clampN = (v, lo, hi, d) => Math.min(Math.max(numOr(v, d), lo), hi);
+  const isMonth = v => typeof v === 'string' && /^\d{4}-\d{2}$/.test(v);
+  const isDay = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  // Repairs anything missing or out of range so a bad file can never break a screen.
+  function normalize(s) {
+    s.created = isMonth(s.created) ? s.created : thisMonth();
+    s.incomes = s.incomes.filter(r => r && isMonth(r.from)).map(r => ({ from: r.from, amount: clampN(r.amount, 0, 1e10, 0) }));
+    if (!s.incomes.length) s.incomes = [{ from: s.created, amount: 0 }];
+    s.items = s.items.filter(i => i && typeof i === 'object').map(i => ({
+      id: String(i.id || uid()), name: String(i.name || 'Untitled'), group: i.group === 'wants' ? 'wants' : 'needs',
+      planned: clampN(i.planned, 0, 1e10, 0), fixed: !!i.fixed }));
+    s.entries = s.entries.filter(e => e && isDay(e.date) && numOr(e.amount, 0) > 0).map(e => {
+      const o = { id: String(e.id || uid()), itemId: String(e.itemId || 'other'), amount: Math.min(e.amount, 1e10), note: String(e.note || ''), date: e.date, at: numOr(e.at, 0) };
+      if (e.via === 'pay') o.via = 'pay';
+      return o;
+    });
+    s.goals = (Array.isArray(s.goals) ? s.goals : []).filter(g => g && typeof g === 'object').map(g => {
+      const k = KINDS[g.kind] ? g.kind : 'other', d = newGoal(k, '', 0, addMonths(thisMonth(), 12));
+      return {
+        id: String(g.id || uid()), name: String(g.name || kindLabel(k)), kind: k,
+        price: clampN(g.price, 0, 1e12, 0), by: isMonth(g.by) ? g.by : d.by,
+        start: clampN(g.start, 0, 1e12, 0), monthly: clampN(g.monthly, 0, 1e10, 0),
+        loan: !!g.loan, downPct: clampN(g.downPct, 0, 100, d.downPct), feesPct: clampN(g.feesPct, 0, 100, d.feesPct),
+        feesLabel: String(g.feesLabel || d.feesLabel), rate: clampN(g.rate, 0, 50, d.rate), years: clampN(g.years, 0, 40, d.years),
+        moves: (Array.isArray(g.moves) ? g.moves : []).filter(m => m && isMonth(m.month) && numOr(m.amount, -1) >= 0)
+          .map(m => ({ id: String(m.id || uid()), amount: Math.min(m.amount, 1e12), month: m.month, date: isDay(m.date) ? m.date : m.month + '-01' })),
+      };
+    });
+    s.savedAt = numOr(s.savedAt, 0);
+    s.version = 2;
+    return s;
+  }
+
+  let fellBack = false;
   function load() {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (raw) {
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { /* storage unavailable */ }
+    if (raw) {
+      try {
         const s = JSON.parse(raw);
         if (valid(s)) {
           if (s.version === 1) { try { localStorage.setItem(KEY + '.pre-goals', raw); } catch (e) { /* best effort */ } }
-          return migrate(s);
+          return normalize(migrate(s));
         }
-      }
-    } catch (e) { /* fall back to defaults */ }
+      } catch (e) { /* unreadable */ }
+      // Keep the unreadable copy aside instead of silently replacing it.
+      try { localStorage.setItem(KEY + '.unreadable-' + Date.now(), raw); } catch (e) { /* best effort */ }
+    }
+    fellBack = true;
     return defaults();
   }
 
   // On the phone, every save is also mirrored to a file that the twice-daily backup copies.
   const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const NB = native ? (Cap.registerPlugin ? Cap.registerPlugin('NestBackup') : Cap.Plugins && Cap.Plugins.NestBackup) : null;
-  let mirrorT;
-  const mirror = () => {
-    if (!NB) return;
+  let mirrorT, nativeReady = !NB;   // nothing is pushed to the phone copy until it has been compared on start
+  function mirror(opts = {}) {
+    if (!NB || !nativeReady) return;
     clearTimeout(mirrorT);
-    mirrorT = setTimeout(() => { try { NB.saveState({ json: JSON.stringify(S) }).catch(() => {}); } catch (e) { /* ignore */ } }, 700);
-  };
-  function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save on this device'); }
-    mirror();
+    const send = () => { try { NB.saveState({ json: JSON.stringify(S), force: !!opts.force }).catch(() => {}); } catch (e) { /* ignore */ } };
+    if (opts.soft) mirrorT = setTimeout(send, 500); else send();
+  }
+  function persistLocal() { try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { return false; } }
+  function save(opts = {}) {
+    S.savedAt = Date.now();
+    fellBack = false;
+    if (!persistLocal()) toast('Could not save on this device. Free up some space.');
+    mirror(opts);
   }
 
   let S = load();
-  save();
+  if (!fellBack) persistLocal();
   let view = 'home';
   let viewMonth = thisMonth();
   let filter = 'all';
@@ -149,6 +197,8 @@
   const plannedTotal = () => sum(S.items, i => i.planned);
   const itemOf = id => S.items.find(i => i.id === id);
   const itemName = id => (itemOf(id) || {}).name || 'Other';
+  const firstMonth = () => [S.created, ...S.entries.map(e => e.date.slice(0, 7))].sort()[0];
+  const planSavings = () => incomeFor(thisMonth()) - plannedTotal();
 
   function stats(month) {
     const es = S.entries.filter(e => e.date.slice(0, 7) === month);
@@ -167,11 +217,37 @@
       overBy += Math.max(s - it.planned, 0);
       groups[it.group] += s;
     }
+    overBy += other;
+    // A closed month counts only what was actually spent.
+    const closed = month < thisMonth();
+    if (closed) { committed = spent; left = 0; varLeft = 0; }
     const income = incomeFor(month);
-    return { es, by, other, spent, planned, committed, left, varLeft, overBy, groups, income, onTrack: income - committed };
+    return { es, by, other, spent, planned, committed, left, varLeft, overBy, groups, income, closed, onTrack: income - committed };
   }
 
   const goalOf = id => S.goals.find(g => g.id === id);
+  const cashNeed = g => (g.loan ? g.price * g.downPct / 100 : g.price) + g.price * g.feesPct / 100;
+  const fundOf = g => g.start + sum(g.moves, m => m.amount);
+  // How much goes into each goal per month. Set amounts first, then each goal's own track record,
+  // then whatever the plan leaves is shared among the rest, so nothing is counted twice.
+  function goalRates() {
+    const now = thisMonth(), res = {}, auto = [];
+    let pool = planSavings();
+    for (const g of S.goals) {
+      if (g.monthly > 0) { res[g.id] = { rate: g.monthly, basis: `the ${inr(g.monthly)} a month you set` }; pool -= g.monthly; continue; }
+      if (fundOf(g) >= cashNeed(g)) { res[g.id] = { rate: 0, basis: '' }; continue; }
+      const past = g.moves.filter(m => m.month <= now && m.amount > 0);
+      if (past.length) {
+        const first = past.map(m => m.month).sort()[0];
+        const avg = sum(past, m => m.amount) / (mIdx(now) - mIdx(first) + 1);
+        if (avg > 0) { res[g.id] = { rate: avg, basis: `your average of ${inr(avg)} a month since ${monthShort(first)}` }; pool -= avg; continue; }
+      }
+      auto.push(g);
+    }
+    const share = auto.length ? Math.max(pool, 0) / auto.length : 0;
+    for (const g of auto) res[g.id] = { rate: share, basis: S.goals.length > 1 ? `its share of what your plan leaves, ${inr(share)} a month` : `what your plan leaves, ${inr(share)} a month` };
+    return res;
+  }
   function goalMath(g) {
     const fees = g.price * g.feesPct / 100;
     const down = g.loan ? g.price * g.downPct / 100 : g.price;
@@ -179,25 +255,18 @@
     const movedTotal = sum(g.moves, m => m.amount);
     const fund = g.start + movedTotal;
     const remaining = Math.max(need - fund, 0);
-    let rate, basis;
-    if (g.monthly > 0) { rate = g.monthly; basis = `the ${inr(rate)} a month you set`; }
-    else if (g.moves.length) {
-      const ms = g.moves.map(m => m.month).sort();
-      rate = movedTotal / (mIdx(ms[ms.length - 1]) - mIdx(ms[0]) + 1);
-      basis = `your average of ${inr(rate)} a month`;
-    } else {
-      const n = Math.max(S.goals.length, 1);
-      rate = (incomeFor(thisMonth()) - plannedTotal()) / n;
-      basis = n > 1 ? `an equal share of your savings, ${inr(rate)} a month` : `your planned ${inr(rate)} a month`;
-    }
-    const monthsToGo = remaining === 0 ? 0 : rate > 0 ? Math.ceil(remaining / rate) : Infinity;
-    const reach = Number.isFinite(monthsToGo) ? addMonths(thisMonth(), monthsToGo) : null;
-    const monthsLeft = Math.max(mIdx(g.by) - mIdx(thisMonth()), 0);
-    const needPerMonth = remaining / Math.max(monthsLeft, 1);
+    const { rate, basis } = goalRates()[g.id] || { rate: 0, basis: '' };
+    // This month counts as the first month of saving.
+    let monthsToGo = remaining === 0 ? 0 : rate > 0 ? Math.ceil(remaining / rate) : Infinity;
+    if (monthsToGo > 1200) monthsToGo = Infinity;
+    const reach = remaining === 0 ? thisMonth() : Number.isFinite(monthsToGo) ? addMonths(thisMonth(), monthsToGo - 1) : null;
+    const monthsLeft = mIdx(g.by) - mIdx(thisMonth()) + 1;
+    const passed = monthsLeft <= 0;
+    const needPerMonth = passed ? remaining : Math.ceil(remaining / monthsLeft);
     const slack = Number.isFinite(monthsToGo) ? monthsLeft - monthsToGo : -Infinity;
     const P = g.loan ? Math.max(g.price - down, 0) : 0, r = g.rate / 1200, n = Math.round(g.years * 12);
     const emi = g.loan && n > 0 ? (r > 0 ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n) : 0;
-    return { down, fees, need, fund, movedTotal, remaining, rate, basis, monthsToGo, reach, monthsLeft, needPerMonth, slack, loan: P, emi };
+    return { down, fees, need, fund, movedTotal, remaining, rate, basis, monthsToGo, reach, monthsLeft, passed, needPerMonth, slack, loan: P, emi, n };
   }
   const allMoves = () => S.goals.flatMap(g => g.moves);
 
@@ -239,7 +308,7 @@
   const chev = d => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="${d}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const tick = '<svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.5 7.4l2.9 2.9 6.1-6.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const stepper = () => `<div class="stepper">
-      <button data-act="prev" aria-label="Previous month">${chev('M10 3.5L5.5 8l4.5 4.5')}</button>
+      <button data-act="prev" aria-label="Previous month" ${viewMonth <= firstMonth() ? 'disabled' : ''}>${chev('M10 3.5L5.5 8l4.5 4.5')}</button>
       <button data-act="next" aria-label="Next month" ${viewMonth >= thisMonth() ? 'disabled' : ''}>${chev('M6 3.5L10.5 8 6 12.5')}</button>
     </div>`;
   let justPaid = null;
@@ -269,31 +338,35 @@
       <section class="hero rv" style="--i:${i++}">
         <span class="eyebrow">${isNow ? 'On track to save' : 'Saved this month'}</span>
         <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${num(st.onTrack, 'h-save')}</span>
-        <span class="sub">${st.onTrack < 0 ? `Spending is ${inr(-st.onTrack)} more than your take-home` : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} take-home`}</span>
+        <span class="sub">${st.onTrack < 0
+          ? (st.closed ? `You spent ${inr(-st.onTrack)} more than your take-home` : `Your spends plus what is still planned come to ${inr(-st.onTrack)} more than your take-home`)
+          : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} take-home${isNow ? `, if the rest of ${mName(viewMonth)} goes to plan` : ''}`}</span>
         ${flow}
         <div class="stats">
           <div><span class="k"><i class="sw-spent"></i>Spent</span><span class="v">${inr(st.spent)}</span></div>
-          <div><span class="k"><i class="sw-plan"></i>Still planned</span><span class="v">${inr(st.left)}</span></div>
+          ${st.closed ? '' : `<div><span class="k"><i class="sw-plan"></i>Still planned</span><span class="v">${inr(st.left)}</span></div>`}
           <div><span class="k"><i class="sw-save"></i>Saving</span><span class="v">${inr(saveAmt)}</span></div>
         </div>
       </section>`;
 
     let callout = '';
     if (isNow) {
-      callout = st.overBy > 0
-        ? `<div class="callout warn rv" style="--i:${i++}"><span class="k">Over budget</span><strong>${inr(st.overBy)}</strong><p>That comes out of what you save this month.</p></div>`
-        : `<div class="callout rv" style="--i:${i++}"><span class="k">You can spend about</span><strong>${inr(st.varLeft / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(st.varLeft)}</b>everyday left, ${plural(dLeft, 'day')} to go</p></div>`;
+      callout = `<div class="callout rv" style="--i:${i++}"><span class="k">You can spend about</span><strong>${inr(st.varLeft / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(st.varLeft)}</b>left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
+      if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}. It comes out of what you save.</p></div>`;
+    } else if (st.overBy > 0) {
+      callout = `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> went over budget in ${mName(viewMonth)}${st.other ? `, including ${inr(st.other)} not in your plan` : ''}.</p></div>`;
     }
 
     // Bills
-    const bills = S.items.filter(x => x.fixed);
-    const paidCount = bills.filter(b => (st.by[b.id] || 0) >= b.planned && b.planned > 0).length;
+    const bills = S.items.filter(x => x.fixed && x.planned > 0);
+    const paidCount = bills.filter(b => (st.by[b.id] || 0) >= b.planned).length;
     const due = sum(bills, b => Math.max(b.planned - (st.by[b.id] || 0), 0));
     const billRows = bills.map(b => {
-      const s = st.by[b.id] || 0, paid = s >= b.planned && b.planned > 0, part = s > 0 && !paid;
+      const s = st.by[b.id] || 0, paid = s >= b.planned, part = s > 0 && !paid, extra = s - b.planned;
+      const sub = part ? `${inrX(s)} paid, ${inr(b.planned - s)} due` : paid && extra > 0 ? `${inrX(s)} paid, <span class="over-t">${inrX(extra)} over</span>` : inr(b.planned);
       return `<div class="bill ${paid ? 'paid' : ''}">
-        <div class="name"><b>${esc(b.name)}</b><small>${part ? `${inr(s)} paid, ${inr(b.planned - s)} due` : inr(b.planned)}</small></div>
-        <button class="pay ${paid ? 'done' : ''} ${justPaid === b.id ? 'just' : ''}" data-act="${paid ? 'unpay' : 'pay'}" data-item="${b.id}" aria-pressed="${paid}">${paid ? `${tick}Paid` : 'Pay'}</button>
+        <button class="name" data-act="add" data-item="${b.id}" data-amt="${paid ? '' : Math.max(b.planned - s, 0)}" aria-label="Log a different amount for ${esc(b.name)}"><b>${esc(b.name)}</b><small>${sub}</small></button>
+        <button class="pay ${paid ? 'done' : ''} ${justPaid === b.id ? 'just' : ''}" data-act="${paid ? 'unpay' : 'pay'}" data-item="${b.id}" aria-pressed="${paid}" aria-label="${paid ? `${esc(b.name)} paid. Tap to mark unpaid` : `Pay ${esc(b.name)}, ${inr(b.planned - s)}`}">${paid ? `${tick}Paid` : 'Pay'}</button>
       </div>`;
     }).join('');
     justPaid = null;
@@ -303,11 +376,11 @@
       const s = st.by[c.id] || 0, rem = c.planned - s;
       const w = c.planned > 0 ? Math.min(s / c.planned * 100, 100) : (s > 0 ? 100 : 0);
       const cls = rem < 0 ? 'is-over' : (s > 0 && rem === 0 ? 'is-done' : '');
-      return `<button class="cat" data-act="add" data-item="${c.id}" aria-label="Add spend to ${esc(c.name)}">
+      return `<button class="cat" data-act="add" data-item="${c.id}" aria-label="${esc(c.name)}: ${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} left`} of ${inr(c.planned)}. Tap to add a spend">
         <span class="name">${esc(c.name)}</span>
         <span class="left ${rem < 0 ? 'over-t' : ''}">${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} <small>left</small>`}</span>
         <span class="bar ${cls}"><i style="--w:${w}%"></i></span>
-        <span class="meta">${inr(s)} of ${inr(c.planned)}</span>
+        <span class="meta">${inrX(s)} of ${inr(c.planned)}</span>
       </button>`;
     }).join('');
     const everyday = S.items.filter(x => !x.fixed && x.group === 'needs');
@@ -318,7 +391,7 @@
         <div class="sec-head"><h2>${title}</h2><span class="aside">${aside}</span></div>
         ${extra}<div class="list">${body}</div></section>` : '';
 
-    const other = st.other > 0 ? sec('Unplanned', inr(st.other), `<button class="cat" data-act="nav" data-view="activity"><span class="name">Spends not in your plan</span><span class="left">${inr(st.other)}</span></button>`) : '';
+    const other = st.other > 0 ? sec('Unplanned', inrX(st.other), `<button class="cat" data-act="nav" data-view="activity"><span class="name">Spends not in your plan</span><span class="left">${inrX(st.other)}</span></button>`) : '';
 
     // Goal nudge: last week of the month, or any past month
     const moved = sum(allMoves().filter(m => m.month === viewMonth), m => m.amount);
@@ -347,6 +420,7 @@
 
     return `
       <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1><p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : 'Past month, still editable'}</p></div>${stepper()}</header>
+      ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your take-home and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
       ${sec('Bills', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
       ${sec('Everyday', `${inr(leftOf(everyday))} left`, catRows(everyday))}
@@ -373,23 +447,24 @@
 
     const body = es.length ? Object.keys(days).map(d => `
       <section class="day rv" style="--i:${i++}">
-        <div class="day-head"><span>${relDay(d)}</span><span class="num">${inr(sum(days[d], e => e.amount))}</span></div>
+        <div class="day-head"><span>${relDay(d)}</span><span class="num">${inrX(sum(days[d], e => e.amount))}</span></div>
         <div class="list">${days[d].map(e => `<button class="entry" data-act="edit" data-id="${e.id}">
           <span class="txt"><b>${esc(itemName(e.itemId))}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span>
-          <span class="amt">${inr(e.amount)}</span></button>`).join('')}</div>
+          <span class="amt">${inrX(e.amount)}</span></button>`).join('')}</div>
       </section>`).join('')
       : `<div class="list rv"><div class="empty-state"><strong>Nothing logged yet</strong>Spends you add in ${mName(viewMonth)} show up here. Tap one to edit it.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
 
     return `
       <header class="top rv"><div><h1>Activity</h1><p>${monthLabel(viewMonth)}</p></div>${stepper()}</header>
-      ${es.length ? `<p class="summary-line rv"><b>${inr(shownTotal)}</b> across ${plural(es.length, 'spend')}${filter !== 'all' ? ` on ${esc(filter === 'other' ? 'Other' : itemName(filter))}` : ''}. Tap one to edit.</p>` : ''}
+      ${es.length ? `<p class="summary-line rv"><b>${inrX(shownTotal)}</b> across ${plural(es.length, 'spend')}${filter !== 'all' ? ` on ${esc(filter === 'other' ? 'Other' : itemName(filter))}` : ''}. Tap one to edit.</p>` : ''}
       ${chips}${body}`;
   }
 
   /* ================= GOALS ================= */
   function goalStatus(g, m) {
     if (m.remaining === 0) return ['You have the full amount.', 'good-t'];
-    if (!m.reach) return ['With nothing going in each month, this never gets reached.', 'over-t'];
+    if (m.passed) return [`The date you set, ${monthShort(g.by)}, has passed. Pick a new date under Customise.`, 'over-t'];
+    if (!m.reach) return [m.rate > 0 ? 'At this pace it takes more than 100 years. Put in more each month or lower the target.' : 'Nothing is going into this goal each month yet.', 'over-t'];
     if (m.slack >= 0) return [m.slack === 0 ? `Right on time for ${monthShort(g.by)}.` : `${dur(m.slack)} ahead of ${monthShort(g.by)}.`, 'good-t'];
     return [`${dur(-m.slack)} behind ${monthShort(g.by)}. Save ${inr(m.needPerMonth)} a month to catch up.`, 'over-t'];
   }
@@ -405,7 +480,7 @@
       facts.push(['Down payment', big(m.down), `${g.downPct}% of ${big(g.price)}`]);
       if (m.fees) facts.push([esc(g.feesLabel), big(m.fees), `${g.feesPct}%, not covered by the loan`]);
       facts.push(['Loan', big(m.loan), `${g.rate}% for ${plural(g.years, 'year')}`]);
-      facts.push(['EMI', `<span class="${emiShare > 40 ? 'over-t' : ''}">${inr(m.emi)}</span>`, `${emiShare}% of take-home`]);
+      facts.push(['EMI', m.n > 0 ? `<span class="${emiShare > 40 ? 'over-t' : ''}">${inr(m.emi)}</span>` : 'Set a tenure', m.n > 0 ? `${emiShare}% of take-home` : 'loan tenure is 0 years']);
     } else {
       facts.push(['Target', big(g.price), m.fees ? `plus ${big(m.fees)} for ${esc(g.feesLabel.toLowerCase())}` : 'paid in full, no loan']);
       facts.push(['Saved so far', big(m.fund), `${pct(m.fund, m.need)}% of the way`]);
@@ -415,7 +490,7 @@
         <span class="eyebrow">Saved for ${esc(g.name)}</span>
         <span class="big">${num(m.fund, 'g-' + g.id, 'big')}</span>
         <span class="sub">of ${big(m.need)}${g.loan ? ' cash needed' : ''}, ${pct(m.fund, m.need)}% there</span>
-        <div class="meter"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
+        <div class="meter ${m.fund <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
         <p class="status ${cls}">${status}</p>
       </section>
       <div class="facts rv" style="--i:2">${facts.map(([k, v, d]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span><span class="d">${d}</span></div>`).join('')}</div>`;
@@ -428,7 +503,7 @@
     for (let k = mIdx(thisMonth()); k >= start; k--) months.push(mKey(k));
     const rows = months.map(m => {
       const st = stats(m), isNow = m === thisMonth();
-      const saved = isNow ? st.onTrack : st.income - st.spent;
+      const saved = st.onTrack;
       return { m, st, isNow, saved, moved: sum(allMoves().filter(x => x.month === m), x => x.amount) };
     });
     const maxSaved = Math.max(1, ...rows.map(r => Math.abs(r.saved)));
@@ -460,7 +535,7 @@
       return `<button class="gcard" data-act="open-goal" data-gid="${x.id}">
         <span class="gname"><b>${esc(x.name)}</b><small>${esc(kindLabel(x.kind))}${m.remaining === 0 ? ', reached' : m.reach ? `, by ${monthShort(m.reach)}` : ''}</small></span>
         <span class="gamt">${big(m.fund)}<small>of ${big(m.need)}</small></span>
-        <span class="meter"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></span>
+        <span class="meter ${m.fund <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></span>
       </button>`;
     }).join('');
     const body = S.goals.length
@@ -479,44 +554,50 @@
       <div class="chips rv" style="--i:1" role="radiogroup" aria-label="Type">${Object.entries(KINDS).map(([key, v]) => `<button class="chip" role="radio" aria-checked="${key === newKind}" data-act="pick-kind" data-k="${key}">${v.label}</button>`).join('')}</div>
       <div class="form-grid rv" style="--i:2;margin-top:20px">
         <label class="field"><span>Name</span><input type="text" id="ngName" maxlength="40" value="${esc(k.label)}"></label>
-        <label class="field"><span>${k.loan ? 'Total price (₹)' : 'Target amount (₹)'}</span><input type="number" id="ngPrice" inputmode="numeric" min="1" value="${k.price}"></label>
-        <label class="field"><span>Reach it by</span><input type="month" id="ngBy" value="${addMonths(thisMonth(), k.months)}"></label>
+        <label class="field"><span>${k.loan ? 'Total price (₹)' : 'Target amount (₹)'}</span><input type="number" id="ngPrice" inputmode="numeric" min="1" value="${k.price}" data-words><span class="hint words">= ₹${lakhWords(k.price)}</span></label>
+        <label class="field"><span>Reach it by</span><input type="month" id="ngBy" min="${thisMonth()}" value="${addMonths(thisMonth(), k.months)}"></label>
       </div>
       <p class="muted rv" style="--i:3;font-size:13px;margin:12px 2px 0">${k.loan ? `Starts with a ${k.downPct}% down payment, a loan and ${k.feesPct}% for ${k.feesLabel.toLowerCase()}. All of it can be changed.` : 'Starts without a loan. You can add one, extra costs and a monthly amount later.'}</p>
       <button class="primary rv" style="--i:4;width:100%;margin-top:20px" data-act="create-goal">Create goal</button>`;
   }
 
+  function goalMini(g) {
+    const m = goalMath(g);
+    if (m.remaining === 0) return 'Fully saved';
+    return `${m.reach ? `Reach ${monthShort(m.reach)}` : 'No finish date yet'}. Needs ${inr(m.needPerMonth)} a month for ${monthShort(g.by)}.`;
+  }
   function viewGoal(g) {
     const f = (key, label, type, attrs = '', hint = '') => `<label class="field"><span>${label}</span><input type="${type}" data-g="${key}" data-gid="${g.id}" value="${esc(g[key])}" ${attrs}>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
-    const form = `<div class="form-grid">
+    const money = (key, label, hint = '') => f(key, label, 'number', 'inputmode="numeric" min="0" data-words', `${g[key] >= 1000 ? `= ₹${lakhWords(g[key])}` : ''}${hint && g[key] >= 1000 ? '. ' : ''}${hint}`).replace('class="hint"', 'class="hint words"');
+    const form = `<p class="goal-mini" id="goalMini">${goalMini(g)}</p><div class="form-grid">
         ${f('name', 'Name', 'text', 'maxlength="40"')}
         <label class="field"><span>Type</span><select data-g="kind" data-gid="${g.id}">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${g.kind === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
-        ${f('price', g.loan ? 'Total price (₹)' : 'Target amount (₹)', 'number', 'inputmode="numeric" min="0" step="1000"')}
-        ${f('by', 'Reach it by', 'month')}
+        ${money('price', g.loan ? 'Total price (₹)' : 'Target amount (₹)')}
+        ${f('by', 'Reach it by', 'month', `min="${thisMonth()}"`)}
         <div class="field"><span>Part of it on a loan?</span><span class="seg" role="group" aria-label="Loan"><button data-act="set-loan" data-gid="${g.id}" data-v="1" aria-pressed="${g.loan}">Yes</button><button data-act="set-loan" data-gid="${g.id}" data-v="0" aria-pressed="${!g.loan}">No</button></span></div>
         ${g.loan ? f('downPct', 'Down payment (%)', 'number', 'inputmode="decimal" min="0" max="100"')
           + f('rate', 'Loan rate (% a year)', 'number', 'inputmode="decimal" min="0" max="30" step="0.05"')
           + f('years', 'Loan tenure (years)', 'number', 'inputmode="numeric" min="1" max="30"') : ''}
         ${f('feesPct', 'Extra one-time costs (%)', 'number', 'inputmode="decimal" min="0" max="50" step="0.5"', '0 if there are none')}
         ${f('feesLabel', 'What those costs are', 'text', 'maxlength="40"')}
-        ${f('start', 'Already saved for it (₹)', 'number', 'inputmode="numeric" min="0"')}
-        ${f('monthly', 'Put in each month (₹)', 'number', 'inputmode="numeric" min="0"', '0 uses your savings automatically')}
+        ${money('start', 'Already saved for it (₹)')}
+        ${money('monthly', 'Put in each month (₹)', '0 shares what your plan leaves')}
       </div>`;
     const moves = [...g.moves].sort((a, b) => b.month.localeCompare(a.month) || b.date.localeCompare(a.date));
     const depHtml = `<div class="list">
         <div class="dep">
-          <label class="field"><span>Saved in</span><input type="month" id="depMonth" value="${thisMonth()}"></label>
+          <label class="field"><span>Saved in</span><input type="month" id="depMonth" max="${thisMonth()}" value="${thisMonth()}"></label>
           <label class="field"><span>Amount (₹)</span><input type="number" inputmode="numeric" min="1" id="depAmt" placeholder="0"></label>
           <button class="primary" data-act="deposit" data-gid="${g.id}">Add</button>
         </div>
         ${moves.map(m => `<div class="dep">
-          <label class="field"><span>Saved in</span><input type="month" value="${m.month}" data-move="${m.id}" data-gid="${g.id}" data-k="month"></label>
+          <label class="field"><span>Saved in</span><input type="month" max="${thisMonth()}" value="${m.month}" data-move="${m.id}" data-gid="${g.id}" data-k="month"></label>
           <label class="field"><span>Amount (₹)</span><input type="number" inputmode="numeric" min="0" value="${m.amount}" data-move="${m.id}" data-gid="${g.id}" data-k="amount"></label>
           <button class="x" data-act="del-move" data-id="${m.id}" data-gid="${g.id}">Delete</button>
         </div>`).join('')}
       </div>`;
     return `
-      <header class="top rv"><div><button class="link back-link" data-act="goals-home">‹ All goals</button><h1 id="goalName">${esc(g.name)}</h1><p>${esc(kindLabel(g.kind))}</p></div></header>
+      <header class="top rv"><div><button class="link back-link" data-act="goals-home">‹ All goals</button><h1 id="goalName">${esc(g.name)}</h1><p id="goalKind" ${g.name.trim().toLowerCase() === kindLabel(g.kind).toLowerCase() ? 'hidden' : ''}>${esc(kindLabel(g.kind))}</p></div></header>
       <div id="goalTop">${goalTop(g)}</div>
       ${disclose('t-' + g.id, 'Customise this goal', form, 3)}
       ${disclose('d-' + g.id, `Deposits <span class="muted" id="depTotal" style="font-weight:500;font-size:14px">${inr(sum(g.moves, m => m.amount))}</span>`, depHtml, 4)}
@@ -546,7 +627,7 @@
         <div class="list">
           ${items.map(it => `<div class="item">
             <input class="iname" type="text" value="${esc(it.name)}" data-item="${it.id}" data-k="name" aria-label="Name">
-            <input class="iamt num" type="number" inputmode="numeric" min="0" value="${it.planned}" data-item="${it.id}" data-k="planned" aria-label="Monthly amount for ${esc(it.name)}">
+            <input class="iamt num" type="number" inputmode="numeric" min="0" value="${it.planned}" data-item="${it.id}" data-k="planned" aria-label="Monthly amount for ${esc(it.name)}" placeholder="0">
             <div class="opts">
               <span class="seg" role="group" aria-label="Group">
                 <button data-act="set-group" data-item="${it.id}" data-g="needs" aria-pressed="${it.group === 'needs'}">Need</button>
@@ -582,21 +663,29 @@
         <div class="sec-head"><h2>Backup</h2></div>
         <div class="pane">
           ${native
-            ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Nest backs up by itself twice a day, around 3 pm and 3 am, into <b>Documents/Nest</b> on this phone. The last 30 are kept, and they stay even if you uninstall the app.</p>
+            ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Nest backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Nest</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
                <p class="muted" id="backupStatus" style="font-size:14px;margin-bottom:14px">Checking the last backup...</p>`
             : `<p class="muted" style="font-size:14px;margin-bottom:14px">In the phone app, backups happen by themselves twice a day. Here you can copy one or restore from a file.</p>`}
+          ${pendingRestore ? `<div class="restore-confirm" role="alert">
+              <p><b>Replace everything with this backup?</b> It has ${plural(pendingRestore.entries.length, 'spend')}, ${plural(pendingRestore.goals.length, 'goal')} and ${plural(pendingRestore.items.length, 'budget line')}${pendingRestore.savedAt ? `, saved ${esc(relDay(isoOf(new Date(pendingRestore.savedAt))))}` : ''}. You now have ${plural(S.entries.length, 'spend')} and ${plural(S.goals.length, 'goal')}.</p>
+              <div class="backup-actions"><button class="primary" data-act="restore-confirm">Replace</button><button class="secondary" data-act="restore-cancel">Cancel</button></div>
+            </div>` : ''}
           <div class="backup-actions">
             ${native ? '<button class="primary" data-act="backup-now">Back up now</button>' : ''}
             <button class="secondary" data-act="restore-file">Restore from a file</button>
             <button class="secondary" data-act="copy-backup">Copy backup</button>
-            <button class="secondary danger" data-act="reset">Start over</button>
           </div>
-          <input type="file" id="restoreFile" accept=".json,application/json,text/plain" hidden>
+          <input type="file" id="restoreFile" hidden>
           <details class="paste-restore"><summary class="muted" style="font-size:13px;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
             <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text" style="margin-top:10px"></textarea>
             <button class="secondary" data-act="restore" style="margin-top:8px">Restore</button>
           </details>
         </div>
+      </section>
+      <section class="section danger-zone rv" style="--i:5">
+        <div class="sec-head"><h2>Start over</h2></div>
+        <div class="pane"><p class="muted" style="font-size:14px;margin-bottom:12px">Erases every spend, goal and budget line on this phone${native ? ', after saving one last backup' : ''}.</p>
+          <button class="secondary danger" data-act="reset">Start over</button></div>
       </section>`;
   }
 
@@ -606,13 +695,17 @@
     if (!side || getComputedStyle(side).display === 'none') return;
     const st = stats(thisMonth());
     const recent = [...S.entries].sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 5);
+    const due = S.items.filter(b => b.fixed && b.planned > 0 && (st.by[b.id] || 0) < b.planned);
+    const monthBit = view === 'home'
+      ? (due.length ? `<section><h2>Bills due</h2><dl>${due.map(b => `<dt>${esc(b.name)}</dt><dd>${inr(b.planned - (st.by[b.id] || 0))}</dd>`).join('')}</dl></section>` : '')
+      : `<section><h2>This month</h2><span class="v ${st.onTrack < 0 ? 'over-t' : ''}">${num(st.onTrack, 's-save')}</span><p>on track to save</p>
+        <dl><dt>Spent</dt><dd>${inr(st.spent)}</dd><dt>Still planned</dt><dd>${inr(st.left)}</dd>${st.overBy ? `<dt>Over budget</dt><dd class="over-t">${inr(st.overBy)}</dd>` : ''}</dl></section>`;
     side.innerHTML = `
-      <section><h2>This month</h2><span class="v ${st.onTrack < 0 ? 'over-t' : ''}">${num(st.onTrack, 's-save')}</span><p>on track to save</p>
-        <dl><dt>Spent</dt><dd>${inr(st.spent)}</dd><dt>Still planned</dt><dd>${inr(st.left)}</dd>${st.overBy ? `<dt>Over budget</dt><dd class="over-t">${inr(st.overBy)}</dd>` : ''}</dl></section>
+      ${monthBit}
       ${S.goals.slice(0, 3).map(g => { const m = goalMath(g); return `<section><h2>${esc(g.name)}</h2><span class="v">${num(m.fund, 's-' + g.id, 'big')}</span><p>of ${big(m.need)} needed</p>
         <div class="meter"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
         <dl><dt>You get there</dt><dd>${m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'Never'}</dd><dt>Target</dt><dd>${monthShort(g.by)}</dd></dl></section>`; }).join('')}
-      ${recent.length ? `<section><h2>Recent</h2><dl>${recent.map(e => `<dt>${esc(itemName(e.itemId))}</dt><dd>${inr(e.amount)}</dd>`).join('')}</dl></section>` : ''}`;
+      ${recent.length ? `<section><h2>Recent</h2><dl>${recent.map(e => `<dt>${esc(itemName(e.itemId))}<small>${esc(relDay(e.date))}</small></dt><dd>${inrX(e.amount)}</dd>`).join('')}</dl></section>` : ''}`;
     runCounters(side);
   }
 
@@ -624,10 +717,17 @@
     const main = $('#main');
     main.style.setProperty('--dx', `${dir * 18}px`);
     main.classList.remove('enter');
-    main.innerHTML = PAGES[view]();
+    let html;
+    try { html = PAGES[view](); }
+    catch (err) {
+      console.error(err);
+      html = `<div class="list"><div class="empty-state"><strong>This page could not be shown</strong>Your data is safe. ${view === 'goals' ? 'A goal may have a value Nest cannot work with; open it from All goals and check its numbers.' : ''}<br><button class="primary" data-act="nav" data-view="home">Go to Home</button>${view === 'goals' && goalId ? ' <button class="secondary" data-act="goals-home">All goals</button>' : ''}</div></div>`;
+    }
+    main.innerHTML = html;
+    lockUntil = Date.now() + 350;
     if (enter) { void main.offsetWidth; main.classList.add('enter'); }
     runCounters(main);
-    renderSide();
+    try { renderSide(); } catch (err) { console.error(err); }
     if (view === 'plan') loadBackupStatus();
   }
   function go(v) {
@@ -684,7 +784,7 @@
     const n = toNum(sh.amt);
     const ok = n > 0 && !!sh.item;
     $('#fSave').disabled = !ok;
-    $('#fSave').textContent = n > 0 ? `${sh.editing ? 'Save' : 'Add'} ${inr(n)}${sh.item ? ` to ${itemName(sh.item === 'other' ? '' : sh.item)}` : ''}` : (sh.editing ? 'Save' : 'Enter an amount');
+    $('#fSave').textContent = n > 0 ? `${sh.editing ? 'Save' : 'Add'} ${inrX(n)}${sh.item ? ` to ${itemName(sh.item === 'other' ? '' : sh.item)}` : ''}` : (sh.editing ? 'Save' : 'Enter an amount');
   }
   function pressKey(k) {
     let a = sh.amt;
@@ -698,28 +798,34 @@
     if (a !== sh.amt) { sh.amt = a; haptic(); renderAmt(true); }
   }
 
-  function openSheet(itemId, entry) {
+  const lastDayOf = k => `${k}-${pad(daysInMonth(k))}`;
+  const defaultDate = () => viewMonth === thisMonth() ? todayISO() : (viewMonth > thisMonth() ? todayISO() : lastDayOf(viewMonth));
+  function openSheet(itemId, entry, prefill) {
+    const wasOpen = sheet.classList.contains('open');
     sh.editing = entry ? entry.id : null;
     sh.all = false;
     sh.item = entry ? (itemOf(entry.itemId) ? entry.itemId : 'other') : (itemId || chipOrder()[0]?.id || 'other');
-    sh.date = entry ? entry.date : (viewMonth === thisMonth() ? todayISO() : `${viewMonth}-01`);
-    sh.amt = entry ? String(+entry.amount.toFixed(2)) : '';
+    sh.date = entry ? entry.date : defaultDate();
+    sh.amt = entry ? String(+entry.amount.toFixed(2)) : (prefill > 0 ? String(+(+prefill).toFixed(2)) : '');
     $('#fNote').value = entry ? entry.note || '' : '';
     $('#sheetTitle').textContent = entry ? 'Edit spend' : 'Add spend';
     $('#fDelete').hidden = !entry;
+    $('#fItems').scrollLeft = 0;
     renderChips(); renderDate(); renderAmt(false);
     sheet.style.setProperty('--drag', '0px');
     sheet.classList.add('open');
-    $('#fItems').scrollLeft = 0;
     clearTimeout(toastTimer); $('#toast').classList.remove('show'); undoFn = null;
     sheet.setAttribute('aria-hidden', 'false');
-    history.pushState({ sheet: 1 }, '');
+    sheet.inert = false; $('.app').inert = true; $('.tabbar').inert = true; $('.fab').inert = true;
+    setTimeout(() => { const p = $('.sheet-panel'); if (p) p.focus({ preventScroll: true }); }, 60);
+    if (!wasOpen) history.pushState({ sheet: 1 }, '');
   }
   function closeSheet(fromPop) {
     if (!sheet.classList.contains('open')) return;
     sheet.classList.remove('open');
     sheet.setAttribute('aria-hidden', 'true');
     if (document.activeElement) document.activeElement.blur();
+    sheet.inert = true; $('.app').inert = false; $('.tabbar').inert = false; $('.fab').inert = false;
     if (!fromPop && history.state && history.state.sheet) history.back();
   }
   window.addEventListener('popstate', () => closeSheet(true));
@@ -727,8 +833,8 @@
   $('#sheetForm').addEventListener('submit', e => {
     e.preventDefault();
     const amount = toNum(sh.amt);
-    if (amount <= 0 || !sh.item) return;
-    const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date;
+    if (amount <= 0 || !sh.item) { const a = $('#fAmount'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake'); haptic(); return; }
+    const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date > todayISO() ? todayISO() : sh.date;
     const existing = sh.editing && S.entries.find(x => x.id === sh.editing);
     const before = JSON.stringify(S);
     if (existing) Object.assign(existing, { itemId, amount, note, date });
@@ -738,7 +844,7 @@
     closeSheet();
     viewMonth = date.slice(0, 7);
     render();
-    toast(existing ? 'Spend updated' : `${inr(amount)} added to ${itemName(itemId)}`, () => { S = JSON.parse(before); save(); render(); });
+    toast(existing ? 'Spend updated' : `${inrX(amount)} added to ${itemName(itemId)}`, () => { S = JSON.parse(before); save({ force: true }); render(); });
   });
 
   // Swipe the sheet down to close it
@@ -763,10 +869,16 @@
     grab.addEventListener('pointercancel', end);
   })();
 
-  $('#fDate').addEventListener('change', e => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) { sh.date = e.target.value; renderDate(); } });
+  $('#fDate').addEventListener('change', e => {
+    const v = e.target.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    if (v > todayISO()) { sh.date = todayISO(); toast('Spends can only be dated today or earlier'); }
+    else sh.date = v;
+    renderDate();
+  });
+  sheet.inert = true;
 
   /* ================= toast ================= */
-  let toastTimer, undoFn = null;
   function toast(msg, undo) {
     const t = $('#toast');
     undoFn = undo || null;
@@ -777,8 +889,8 @@
   }
   function withUndo(msg, change) {
     const before = JSON.stringify(S);
-    change(); save(); render();
-    toast(msg, () => { S = JSON.parse(before); save(); render(); });
+    change(); save({ force: true }); render();
+    toast(msg, () => { S = JSON.parse(before); save({ force: true }); render(); });
   }
 
   /* ================= actions ================= */
@@ -788,13 +900,25 @@
     if (!el || !NB) return;
     NB.status().then(r => {
       if (!el.isConnected) return;
+      el.classList.remove('over-t');
       el.innerHTML = r && r.last ? `Last backup: <b>${esc(relDay(isoOf(new Date(r.last))))}, ${new Date(r.last).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</b>` : 'No backup yet. The first one runs at the next 3 pm or 3 am, or tap Back up now.';
+      if (r && r.last && Date.now() - r.last > 36 * 3600e3) { el.classList.add('over-t'); el.innerHTML += '. That is over a day and a half ago: if this keeps happening, set Nest to "No restrictions" in the phone\'s battery settings.'; }
     }).catch(() => { el.textContent = 'Could not read the backup status.'; });
   }
+  // Restores are checked and shown first, and the current data is backed up before it is replaced.
+  let pendingRestore = null;
   function restoreFrom(raw) {
     let s; try { s = JSON.parse(raw); } catch (e) { toast('That is not a Nest backup'); return; }
     if (!valid(s)) { toast('That is not a Nest backup'); return; }
-    withUndo('Backup restored', () => { S = migrate(s); goalId = null; });
+    try { s = normalize(migrate(s)); } catch (e) { toast('That backup is damaged'); return; }
+    pendingRestore = s;
+    if (view !== 'plan') view = 'plan';
+    render();
+    const c = $('.restore-confirm'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  async function snapshot() {
+    if (!NB) return;
+    try { await NB.backupNow({ json: JSON.stringify(S), force: true }); } catch (e) { /* best effort */ }
   }
   const refreshPlan = () => {
     const el = $('#planTotals'); if (el) { el.classList.add('static'); el.innerHTML = planTotals(); }
@@ -804,9 +928,9 @@
 
   const actions = {
     nav: t => go(t.dataset.view),
-    prev: () => { viewMonth = addMonths(viewMonth, -1); haptic(); render(true, -1); },
+    prev: () => { if (viewMonth <= firstMonth()) return; viewMonth = addMonths(viewMonth, -1); haptic(); render(true, -1); },
     next: () => { if (viewMonth < thisMonth()) { viewMonth = addMonths(viewMonth, 1); haptic(); render(true, 1); } },
-    add: t => openSheet(t.dataset.item),
+    add: t => openSheet(t.dataset.item, null, toNum(t.dataset.amt || 0)),
     edit: t => { const e = S.entries.find(x => x.id === t.dataset.id); if (e) openSheet(null, e); },
     'sheet-close': () => closeSheet(),
     'sheet-delete': () => {
@@ -819,14 +943,21 @@
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
       const amount = Math.max(it.planned - (stats(viewMonth).by[it.id] || 0), 0); if (!amount) return;
-      const date = viewMonth === thisMonth() ? todayISO() : `${viewMonth}-01`;
+      const date = defaultDate();
       haptic('MEDIUM'); justPaid = it.id;
-      withUndo(`${it.name} paid, ${inr(amount)}`, () => S.entries.push({ id: uid(), itemId: it.id, amount, note: '', date, at: Date.now() }));
+      withUndo(`${it.name} paid, ${inr(amount)}`, () => S.entries.push({ id: uid(), itemId: it.id, amount, note: '', date, at: Date.now(), via: 'pay' }));
     },
     unpay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
+      const mine = S.entries.filter(e => e.itemId === it.id && e.date.slice(0, 7) === viewMonth);
+      const viaPay = mine.filter(e => e.via === 'pay');
+      if (!viaPay.length) {
+        // Paid with spends typed in by hand: send the user to them instead of deleting their entries.
+        filter = it.id; view = 'activity'; render(true, 1); window.scrollTo(0, 0);
+        toast(`Edit ${it.name}'s spends here to change it`); return;
+      }
       haptic();
-      withUndo(`${it.name} marked unpaid`, () => { S.entries = S.entries.filter(e => !(e.itemId === it.id && e.date.slice(0, 7) === viewMonth)); });
+      withUndo(`${it.name} marked unpaid`, () => { const ids = new Set(viaPay.map(e => e.id)); S.entries = S.entries.filter(e => !ids.has(e.id)); });
     },
     filter: t => { filter = t.dataset.f; render(); },
     move: () => {
@@ -841,6 +972,7 @@
       const amount = toNum($('#depAmt').value), month = $('#depMonth').value;
       if (amount <= 0) { $('#depAmt').focus(); return; }
       if (!/^\d{4}-\d{2}$/.test(month)) { $('#depMonth').focus(); return; }
+      if (month > thisMonth()) { toast('Deposits can only be for this month or earlier'); $('#depMonth').focus(); return; }
       haptic('MEDIUM');
       withUndo(`${inr(amount)} added to ${g.name}`, () => g.moves.push({ id: uid(), amount, month, date: todayISO() }));
     },
@@ -853,7 +985,8 @@
       const name = $('#ngName').value.trim() || kindLabel(newKind), price = toNum($('#ngPrice').value), by = $('#ngBy').value;
       if (price <= 0) { $('#ngPrice').focus(); return; }
       if (!/^\d{4}-\d{2}$/.test(by)) { $('#ngBy').focus(); return; }
-      const g = newGoal(newKind, name, price, by);
+      if (by < thisMonth()) { toast('Pick a month from now on'); $('#ngBy').focus(); return; }
+      const g = newGoal(newKind, name, Math.min(price, 1e12), by);
       S.goals.push(g); save(); haptic('MEDIUM');
       goalId = g.id; window.scrollTo(0, 0); render(true, 1);
       toast(`${name} added`);
@@ -868,11 +1001,19 @@
     'backup-now': async t => {
       if (!NB) return;
       t.disabled = true; t.textContent = 'Backing up...';
-      try { const r = await NB.backupNow({ json: JSON.stringify(S) }); haptic('MEDIUM'); toast(`Saved to Documents/Nest`); loadBackupStatus(); }
+      try { const r = await NB.backupNow({ json: JSON.stringify(S), force: true }); haptic('MEDIUM'); toast(r && r.skipped ? 'Already backed up, nothing changed' : 'Saved to Documents/Nest'); loadBackupStatus(); }
       catch (e) { toast('Backup failed. Try again.'); }
       t.disabled = false; t.textContent = 'Back up now';
     },
     'restore-file': () => { const i = $('#restoreFile'); if (i) { i.value = ''; i.click(); } },
+    'restore-confirm': async () => {
+      if (!pendingRestore) return;
+      const next = pendingRestore; pendingRestore = null;
+      await snapshot();
+      goalId = null;
+      withUndo('Backup restored', () => { S = next; });
+    },
+    'restore-cancel': () => { pendingRestore = null; render(); },
     toggle: t => {
       const k = t.dataset.key; open[k] = !open[k];
       const sec = t.closest('.disclose'); sec.classList.toggle('open', open[k]); t.setAttribute('aria-expanded', open[k]);
@@ -908,7 +1049,7 @@
     },
     reset: t => {
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again to erase all'; setTimeout(() => { t.dataset.armed = ''; t.textContent = 'Start over'; }, 4000); return; }
-      withUndo('Started over', () => { S = defaults(); goalId = null; });
+      snapshot().finally(() => withUndo('Started over', () => { S = defaults(); goalId = null; }));
     },
     undo: () => { if (undoFn) { const f = undoFn; undoFn = null; f(); $('#toast').classList.remove('show'); haptic(); } },
   };
@@ -917,41 +1058,51 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
+    const FAST = ['key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home'];
+    if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
   });
 
   // Editable fields save as you type and refresh only the numbers, so focus is never lost.
+  const LIMITS = { price: [0, 1e12], downPct: [0, 100], feesPct: [0, 100], rate: [0, 50], years: [0, 40], start: [0, 1e12], monthly: [0, 1e10] };
   document.addEventListener('input', e => {
     const el = e.target, d = el.dataset;
+    // Any typed edit ends the chance to undo the last action, so Undo never wipes it.
+    if (undoFn && !el.closest('#sheet')) { undoFn = null; clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
+    if ('words' in d) { const h = el.parentElement.querySelector('.words'); const n = toNum(el.value); if (h) h.textContent = n >= 1000 ? `= ₹${lakhWords(n)}` : ''; }
+    if (el.type === 'number' && el.value === '' && (d.g || d.item || 'income' in d || d.move)) return;   // wait for a value
     if (d.g && d.gid) {
       const g = goalOf(d.gid); if (!g) return;
       const k = d.g;
       if (k === 'name' || k === 'feesLabel') { g[k] = el.value.trim() || (k === 'name' ? kindLabel(g.kind) : 'One-time extra costs'); if (k === 'name') { const h = $('#goalName'); if (h) h.textContent = g.name; } }
       else if (k === 'kind') { if (KINDS[el.value]) g.kind = el.value; }
       else if (k === 'by') { if (!/^\d{4}-\d{2}$/.test(el.value)) return; g.by = el.value; }
-      else g[k] = Math.max(toNum(el.value), 0);
-      save(); refreshGoal(g);
+      else { const [lo, hi] = LIMITS[k] || [0, 1e12]; g[k] = Math.min(Math.max(toNum(el.value), lo), hi); }
+      save({ soft: true }); refreshGoal(g);
+      const kl = $('#goalKind'); if (kl) { kl.textContent = kindLabel(g.kind); kl.hidden = g.name.trim().toLowerCase() === kindLabel(g.kind).toLowerCase(); }
+      const mini = $('#goalMini'); if (mini) mini.textContent = goalMini(g);
     } else if ('income' in d) {
       const row = S.incomes.find(r => r.from === d.from); if (!row) return;
       if (d.k === 'amount') row.amount = Math.max(toNum(el.value), 0);
       else {
-        if (!/^\d{4}-\d{2}$/.test(el.value) || S.incomes.some(r => r !== row && r.from === el.value)) return;
+        if (!/^\d{4}-\d{2}$/.test(el.value)) return;
+        if (S.incomes.some(r => r !== row && r.from === el.value)) { toast(`There is already a salary line for ${monthLabel(el.value)}`); return; }
         row.from = el.value;
         $$('[data-from]', el.closest('.inc')).forEach(x => { x.dataset.from = el.value; });
       }
-      save(); refreshPlan();
+      save({ soft: true }); refreshPlan();
     } else if (d.move) {
       const g = goalOf(d.gid); const m = g && g.moves.find(x => x.id === d.move); if (!m) return;
-      if (d.k === 'amount') m.amount = Math.max(toNum(el.value), 0);
-      else if (/^\d{4}-\d{2}$/.test(el.value)) m.month = el.value; else return;
-      save(); refreshGoal(g);
+      if (d.k === 'amount') m.amount = Math.min(Math.max(toNum(el.value), 0), 1e12);
+      else if (/^\d{4}-\d{2}$/.test(el.value)) { if (el.value > thisMonth()) { toast('Deposits can only be for this month or earlier'); return; } m.month = el.value; } else return;
+      save({ soft: true }); refreshGoal(g);
       const t = $('#depTotal'); if (t) t.textContent = inr(sum(g.moves, x => x.amount));
     } else if (d.item && d.k) {
       const it = itemOf(d.item); if (!it) return;
-      if (d.k === 'name') it.name = el.value.trim() || 'Untitled';
-      else if (d.k === 'planned') it.planned = Math.max(toNum(el.value), 0);
-      save(); refreshPlan();
+      if (d.k === 'name') { it.name = el.value.trim() || 'Untitled'; const a = el.parentElement.querySelector('[data-k="planned"]'); if (a) a.setAttribute('aria-label', `Monthly amount for ${it.name}`); }
+      else if (d.k === 'planned') it.planned = Math.min(Math.max(toNum(el.value), 0), 1e10);
+      save({ soft: true }); refreshPlan();
     }
   });
 
@@ -959,7 +1110,9 @@
   document.addEventListener('keydown', e => {
     if (!sheet.classList.contains('open')) return;
     if (e.key === 'Escape') { closeSheet(); return; }
-    if (document.activeElement && document.activeElement.id === 'fNote') return;
+    const ae = document.activeElement;
+    if (ae && (ae.id === 'fNote' || ae.id === 'fDate')) return;
+    if (e.key === 'Enter' && ae && ae.tagName === 'BUTTON' && ae.type === 'button') return;
     if (/^[0-9.]$/.test(e.key)) { e.preventDefault(); pressKey(e.key); }
     else if (e.key === 'Backspace') { e.preventDefault(); pressKey('back'); }
     else if (e.key === 'Enter') { e.preventDefault(); $('#sheetForm').requestSubmit(); }
@@ -967,11 +1120,15 @@
 
   /* ================= Android integration ================= */
   function handleLink(url) {
-    if (!url || !/add/.test(url)) return;
+    if (!url || !/^(nest:\/\/add|#add$)/.test(url)) return;
+    if (sheet.classList.contains('open')) return;
     view = 'home'; viewMonth = thisMonth(); render(true);
     setTimeout(() => openSheet(), 150);
   }
-  if (location.hash === '#add') setTimeout(() => handleLink('add'), 300);
+  const hashLink = () => { if (location.hash === '#add') { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => handleLink('#add'), 200); } };
+  hashLink();
+  window.addEventListener('hashchange', hashLink);
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
   if (Cap && Cap.Plugins && Cap.Plugins.App) {
     const App = Cap.Plugins.App;
@@ -983,7 +1140,8 @@
     });
     App.addListener('appUrlOpen', e => handleLink(e && e.url));
     App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
-    App.addListener('resume', () => { if (!sheet.classList.contains('open')) render(); });
+    App.addListener('resume', () => { if (!sheet.classList.contains('open')) render(); autoBackup(); });
+    App.addListener('pause', () => mirror());
   }
 
   let wide = matchMedia('(min-width: 960px)').matches;
@@ -997,6 +1155,47 @@
     r.readAsText(e.target.files[0]);
   });
 
+  document.addEventListener('visibilitychange', () => { if (document.hidden) mirror(); });
+
+  // Shrink the Add spend button while scrolling down, bring it back on the way up.
+  let lastY = 0;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    if (Math.abs(y - lastY) < 8) return;
+    document.body.classList.toggle('scrolled', y > lastY && y > 120);
+    lastY = y;
+  }, { passive: true });
+
+  // If the scheduled backup was skipped (battery savers often do this), catch up when the app opens.
+  function autoBackup() {
+    if (!NB || !nativeReady || fellBack) return;
+    if (!S.entries.length && !S.goals.length) return;
+    NB.status().then(r => {
+      if (r && r.last && Date.now() - r.last < 13 * 3600e3) return;
+      return NB.backupNow({ json: JSON.stringify(S) }).then(() => { if (view === 'plan') loadBackupStatus(); });
+    }).catch(() => {});
+  }
+  // Compare with the phone's own copy before anything is written to it, and keep whichever is newer.
+  async function reconcile() {
+    if (!NB) return;
+    try {
+      const r = await NB.loadState();
+      let n = null;
+      if (r && r.json) { try { n = JSON.parse(r.json); } catch (e) { n = null; } }
+      if (n && valid(n)) {
+        n = normalize(migrate(n));
+        const recovered = fellBack;
+        if (fellBack || n.savedAt > (S.savedAt || 0)) {
+          S = n; fellBack = false; persistLocal(); render();
+          if (recovered) toast('Your data was restored from the copy on this phone');
+        }
+      }
+    } catch (e) { /* keep what we have */ }
+    nativeReady = true;
+    if (!fellBack) mirror();
+    autoBackup();
+  }
+
   render(true);
-  mirror();
+  reconcile();
 })();
