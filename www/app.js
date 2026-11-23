@@ -936,9 +936,11 @@
       : `<div class="list"><div class="empty-state"><strong>No spending insights yet</strong>Log spends in ${mName(viewMonth)} to see your top categories and habits.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
 
     // 4. 6-Month Spent vs. Saved Grouped Bar Graph (tap a month to switch Insights to it)
-    const trendStart = Math.max(mIdx(firstMonth()), mIdx(viewMonth) - 5);
+    const nowIdx = mIdx(thisMonth()), vmIdx = mIdx(viewMonth);
+    const trendEnd = nowIdx - vmIdx < 6 ? nowIdx : vmIdx;
+    const trendStart = Math.max(mIdx(firstMonth()), trendEnd - 5);
     const trendMonths = [];
-    for (let k = trendStart; k <= mIdx(viewMonth); k++) trendMonths.push(mKey(k));
+    for (let k = trendStart; k <= trendEnd; k++) trendMonths.push(mKey(k));
     const trendRows = trendMonths.map(m => { const s = stats(m); return { m, spent: s.spent, saved: s.onTrack, income: s.income }; });
     const maxBar = Math.max(1, ...trendRows.map(r => Math.max(r.spent, Math.abs(r.saved))));
     const avgTrendSpend = sum(trendRows, r => r.spent) / Math.max(trendRows.length, 1);
@@ -1264,7 +1266,7 @@
     'toggle-scope': () => { searchAll = !searchAll; haptic(); render(); },
     'pick-dow': t => { const d = +t.dataset.dow; selectedDow = selectedDow === d ? -1 : d; haptic(); render(); },
     'pick-trend': t => { const m = t.dataset.m; if (!isMonth(m) || m === viewMonth) return; const dir = m < viewMonth ? -1 : 1; viewMonth = m; selectedDow = -1; haptic(); render(true, dir); },
-    'insight-filter': t => { filter = t.dataset.f; searchAll = false; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
+    'insight-filter': t => { filter = t.dataset.f; searchQ = ''; searchAll = false; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
     move: () => {
       const amount = toNum($('#moveAmt').value); if (amount <= 0) { $('#moveAmt').focus(); return; }
       const g = goalOf(moveGoal) || S.goals[0]; if (!g) return;
@@ -1421,11 +1423,17 @@
     }
   });
 
-  // Physical keyboard for the amount pad (desktop and tablets)
+  // Physical keyboard for the amount pad, Activity search, and interactive SVG charts
   document.addEventListener('keydown', e => {
-    if (!sheet.classList.contains('open')) return;
-    if (e.key === 'Escape') { closeSheet(); return; }
     const ae = document.activeElement;
+    if (!sheet.classList.contains('open')) {
+      if (e.key === 'Escape' && ae && ae.id === 'actSearch' && searchQ) { e.preventDefault(); actions['clear-search'](); return; }
+      if ((e.key === 'Enter' || e.key === ' ') && ae && ae.classList && ae.classList.contains('c-hit') && ae.dataset.act) {
+        e.preventDefault(); const fn = actions[ae.dataset.act]; if (fn) fn(ae, e);
+      }
+      return;
+    }
+    if (e.key === 'Escape') { closeSheet(); return; }
     if (ae && (ae.id === 'fNote' || ae.id === 'fDate')) return;
     if (e.key === 'Enter' && ae && ae.tagName === 'BUTTON' && ae.type === 'button') return;
     if (/^[0-9.]$/.test(e.key)) { e.preventDefault(); pressKey(e.key); }
