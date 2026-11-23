@@ -729,3 +729,7 @@ input[type="month"] { font-size: 14px; padding-left: 10px; padding-right: 8px; m
 }
 .search-clear[hidden] { display: none; }
 .scope-chip { height: 44px; flex: none; }
+
+/* Money mix: what is still planned, so the ring adds up to take-home */
+.d-left { stroke: var(--line-2); }
+.sw-left { background: var(--line-2); }

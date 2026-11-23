@@ -157,7 +157,7 @@
         }
       } catch (e) { /* unreadable */ }
       // Keep the unreadable copy aside instead of silently replacing it.
-      try { localStorage.setItem(KEY + '.unreadable-' + Date.now(), raw); } catch (e) { /* best effort */ }
+      try { if (localStorage.getItem(KEY + '.unreadable') !== raw) localStorage.setItem(KEY + '.unreadable', raw); } catch (e) { /* best effort */ }
     }
     fellBack = true;
     return defaults();
@@ -182,6 +182,8 @@
   }
 
   let S = load();
+  const bootFellBack = fellBack;      // decided once at start, before any save can change it
+  const bootAt = Date.now();
   if (!fellBack) persistLocal();
   let view = 'home';
   let viewMonth = thisMonth();
@@ -798,6 +800,7 @@
     const donutSegs = [
       { label: 'Needs', val: nSpent, cls: 'd-needs', sw: 'sw-spent' },
       { label: st.other ? 'Wants & other' : 'Wants', val: wSpent, cls: 'd-wants', sw: 'sw-plan' },
+      ...(st.left > 0 ? [{ label: 'Still planned', val: st.left, cls: 'd-left', sw: 'sw-left' }] : []),
       { label: st.onTrack < 0 ? 'Over budget' : 'Saving', val: st.onTrack < 0 ? -st.onTrack : saveAmt, cls: st.onTrack < 0 ? 'd-over' : 'd-save', sw: st.onTrack < 0 ? 'sw-over' : 'sw-save' },
     ];
     const donutTotal = Math.max(sum(donutSegs, s => s.val), 1);
@@ -877,8 +880,8 @@
       <div class="facts rv" style="--i:${i++}">
         <div class="fact"><span class="k">Daily average</span><span class="v">${inr(avgDaily)}</span><span class="d">across ${plural(daysElapsed, 'day')}${isNow ? ` of ${totalDays}` : ''}</span></div>
         <div class="fact"><span class="k">Spends logged</span><span class="v">${st.es.length}</span><span class="d">${st.es.length ? `avg ${inr(avgSpend)} per spend` : 'none logged yet'}</span></div>
-        <div class="fact"><span class="k">Biggest spend</span><span class="v">${biggest ? inrX(biggest.amount) : '—'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'no spends yet'}</span></div>
-        <div class="fact"><span class="k">Heaviest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : '—'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} total` : 'no spends yet'}</span></div>
+        <div class="fact"><span class="k">Biggest spend</span><span class="v">${biggest ? inrX(biggest.amount) : 'None'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'no spends yet'}</span></div>
+        <div class="fact"><span class="k">Heaviest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : 'None'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} total` : 'no spends yet'}</span></div>
       </div>`;
 
     // 3. Spending by Day of Week Vertical Column Chart (tap a day to inspect)
@@ -1307,6 +1310,7 @@
     },
     'backup-now': async t => {
       if (!NB) return;
+      if (!nativeReady) { toast('Still checking the copy on this phone. Try again in a moment.'); reconcile(); return; }
       t.disabled = true; t.textContent = 'Backing up...';
       try { const r = await NB.backupNow({ json: JSON.stringify(S), force: false }); haptic('MEDIUM'); toast(r && r.skipped ? 'Already backed up, nothing changed' : 'Saved to Documents/Nest'); loadBackupStatus(); }
       catch (e) { toast('Backup failed. Try again.'); }
@@ -1389,6 +1393,8 @@
     // Any typed edit ends the chance to undo the last action, so Undo never wipes it.
     if (undoFn && !el.closest('#sheet')) { undoFn = null; clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
     if ('words' in d) { const h = el.parentElement.querySelector('.words'); const n = toNum(el.value); if (h) h.textContent = n >= 1000 ? `= ₹${lakhWords(n)}` : ''; }
+    // An emptied number field is mid-edit: wait for a value instead of saving 0.
+    if (el.type === 'number' && el.value === '' && (d.g || d.item || 'income' in d || d.move)) return;
     if (d.g && d.gid) {
       const g = goalOf(d.gid); if (!g) return;
       const k = d.g;
@@ -1463,7 +1469,7 @@
     });
     App.addListener('appUrlOpen', e => handleLink(e && e.url));
     App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
-    App.addListener('resume', () => { if (!sheet.classList.contains('open')) render(); autoBackup(); });
+    App.addListener('resume', () => { if (!sheet.classList.contains('open')) render(); if (!nativeReady) reconcile(); else autoBackup(); });
     App.addListener('pause', () => mirror());
   }
 
@@ -1498,21 +1504,28 @@
     }).catch(() => {});
   }
   // Compare with the phone's own copy before anything is written to it, and keep whichever is newer.
+  // If reading the phone copy fails while local data is missing, nothing is written to it this session.
   async function reconcile() {
-    if (!NB) return;
+    if (!NB || nativeReady) return;
+    let read = false;
     try {
       const r = await NB.loadState();
+      read = true;
       let n = null;
       if (r && r.json) { try { n = JSON.parse(r.json); } catch (e) { n = null; } }
       if (n && valid(n)) {
         n = normalize(migrate(n));
-        const recovered = fellBack;
-        if (fellBack || n.savedAt > (S.savedAt || 0)) {
-          S = n; fellBack = false; persistLocal(); render();
-          if (recovered) toast('Your data was restored from the copy on this phone');
+        if (bootFellBack || n.savedAt > (S.savedAt || 0)) {
+          // Keep any spends added in the moments before this check finished.
+          const known = new Set(n.entries.map(e => e.id));
+          const fresh = S.entries.filter(e => !known.has(e.id) && (e.at || 0) >= bootAt);
+          S = n; S.entries.push(...fresh);
+          fellBack = false; persistLocal(); render();
+          if (bootFellBack) toast('Your data was restored from the copy on this phone');
         }
       }
-    } catch (e) { /* keep what we have */ }
+    } catch (e) { read = false; }
+    if (!read && bootFellBack) return;   // try again next time the app comes back
     nativeReady = true;
     if (!fellBack) mirror();
     autoBackup();

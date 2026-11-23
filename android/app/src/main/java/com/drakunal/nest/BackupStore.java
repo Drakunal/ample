@@ -99,7 +99,11 @@ final class BackupStore {
         byte[] data = json.getBytes(StandardCharsets.UTF_8);
         String hash = sha256(data);
         SharedPreferences p = prefs(c);
-        if (!evenIfUnchanged && hash.equals(p.getString("hash", ""))) {
+        ContentResolver cr0 = c.getContentResolver();
+        Uri files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        // Only skip when the last backup file is really still there (it may have been deleted,
+        // or these settings may have been carried over to a new phone).
+        if (!evenIfUnchanged && hash.equals(p.getString("hash", "")) && fileExists(cr0, files, p.getString("file", null))) {
             p.edit().putLong("last", System.currentTimeMillis()).commit();
             return null;
         }
@@ -157,6 +161,17 @@ final class BackupStore {
         for (int i = KEEP; i < rows.size(); i++) {
             if (keepMonthly.contains(names.get(i))) continue;
             try { cr.delete(ContentUris.withAppendedId(collection, rows.get(i)[0]), null, null); } catch (Exception ignored) { }
+        }
+    }
+
+    private static boolean fileExists(ContentResolver cr, Uri collection, String name) {
+        if (name == null) return false;
+        String sel = MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.DISPLAY_NAME + "=?";
+        String[] args = { Environment.DIRECTORY_DOCUMENTS + "/" + DIR + "/", name };
+        try (Cursor cur = cr.query(collection, new String[] { MediaStore.MediaColumns._ID }, sel, args, null)) {
+            return cur != null && cur.getCount() > 0;
+        } catch (Exception e) {
+            return false;
         }
     }
 
