@@ -703,3 +703,28 @@ input[type="month"] { font-size: 14px; padding-left: 10px; padding-right: 8px; m
 .d-val b { font-weight: 620; }
 .d-val small { color: var(--muted); font-size: 12px; margin-left: 5px; }
 @media (max-width: 350px) { .donut-card { grid-template-columns: 1fr; justify-items: center; } .donut-leg { width: 100%; } }
+.c-hit { cursor: pointer; outline: none; }
+.c-hit-bg { fill: transparent; transition: fill .18s; }
+.c-hit:hover .c-hit-bg { fill: var(--sunk); }
+.c-hit-bg.is-sel { fill: var(--accent-soft); }
+.c-axis.is-sel { fill: var(--ink); font-weight: 650; }
+.chart-note { margin-top: 10px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chart-note b { color: var(--ink); font-weight: 620; }
+
+/* ================= activity search ================= */
+.search-row { display: flex; gap: 8px; align-items: center; margin: -8px 0 18px; }
+.search-box { position: relative; flex: 1; min-width: 0; }
+.search-input {
+  width: 100%; min-height: 44px; padding: 10px 36px 10px 14px; font-size: 15px; font-weight: 480;
+  background: var(--surface); border: 0; border-radius: 999px; box-shadow: 0 0 0 1px var(--line);
+  transition: box-shadow .2s, background .2s;
+}
+.search-input:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft); }
+.search-input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.search-clear {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 36px; height: 36px; border: 0; background: none; color: var(--muted);
+  font-size: 20px; line-height: 1; border-radius: 999px; display: grid; place-items: center;
+}
+.search-clear[hidden] { display: none; }
+.scope-chip { height: 44px; flex: none; }

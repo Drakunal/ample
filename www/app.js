@@ -186,6 +186,9 @@
   let view = 'home';
   let viewMonth = thisMonth();
   let filter = 'all';
+  let searchQ = '';
+  let searchAll = false;
+  let selectedDow = -1;
   const open = {};
   let goalId = null;      // null: all goals, 'new': create form, else a goal id
   let newKind = 'house';
@@ -436,22 +439,35 @@
   }
 
   /* ================= ACTIVITY ================= */
-  function viewActivity() {
+  function activityBody() {
     const st = stats(viewMonth);
-    const used = [...new Set(st.es.map(e => itemOf(e.itemId) ? e.itemId : 'other'))];
+    const pool = searchAll ? S.entries : st.es;
+    const used = [...new Set(pool.map(e => itemOf(e.itemId) ? e.itemId : 'other'))];
     if (filter !== 'all' && !used.includes(filter)) filter = 'all';
-    const es = st.es.filter(e => filter === 'all' || (itemOf(e.itemId) ? e.itemId : 'other') === filter)
-      .sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
+    const q = searchQ.trim().toLowerCase();
+    const es = pool.filter(e => {
+      if (filter !== 'all' && (itemOf(e.itemId) ? e.itemId : 'other') !== filter) return false;
+      if (!q) return true;
+      return itemName(e.itemId).toLowerCase().includes(q)
+        || (e.note || '').toLowerCase().includes(q)
+        || String(e.amount).includes(q)
+        || inrX(e.amount).toLowerCase().includes(q);
+    }).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
     const days = {};
     es.forEach(e => (days[e.date] = days[e.date] || []).push(e));
     const shownTotal = sum(es, e => e.amount);
     let i = 1;
 
-    const chips = used.length > 1 ? `<div class="filters rv" role="radiogroup" aria-label="Filter">
+    const chips = used.length > 1 ? `<div class="filters" role="radiogroup" aria-label="Filter">
         <button class="chip" role="radio" aria-checked="${filter === 'all'}" data-act="filter" data-f="all">All</button>
         ${used.map(id => `<button class="chip" role="radio" aria-checked="${filter === id}" data-act="filter" data-f="${id}">${esc(id === 'other' ? 'Other' : itemName(id))}</button>`).join('')}
       </div>` : '';
 
+    const summary = es.length
+      ? `<p class="summary-line"><b>${inrX(shownTotal)}</b> across ${plural(es.length, 'spend')}${filter !== 'all' ? ` on ${esc(filter === 'other' ? 'Other' : itemName(filter))}` : ''}${q ? ` matching “${esc(searchQ.trim())}”` : ''}${searchAll ? ' across all months' : ''}. Tap one to edit.</p>`
+      : '';
+
+    const allBtn = !searchAll ? '<br><button class="secondary" data-act="toggle-scope" style="margin-top:16px">Search all months</button>' : '';
     const body = es.length ? Object.keys(days).map(d => `
       <section class="day rv" style="--i:${i++}">
         <div class="day-head"><span>${relDay(d)}</span><span class="num">${inrX(sum(days[d], e => e.amount))}</span></div>
@@ -459,12 +475,24 @@
           <span class="txt"><b>${esc(itemName(e.itemId))}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span>
           <span class="amt">${inrX(e.amount)}</span></button>`).join('')}</div>
       </section>`).join('')
-      : `<div class="list rv"><div class="empty-state"><strong>Nothing logged yet</strong>Spends you add in ${mName(viewMonth)} show up here. Tap one to edit it.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
+      : (q || filter !== 'all'
+        ? `<div class="list"><div class="empty-state"><strong>No matching spends</strong>${q ? `Nothing matched “${esc(searchQ.trim())}”` : 'Nothing in this category'}${searchAll ? '' : ` in ${mName(viewMonth)}`}.${allBtn}</div></div>`
+        : `<div class="list rv"><div class="empty-state"><strong>Nothing logged yet</strong>Spends you add in ${mName(viewMonth)} show up here. Tap one to edit it.<br><button class="primary" data-act="add">Add a spend</button></div></div>`);
 
+    return `${summary}${chips}${body}`;
+  }
+  function viewActivity() {
+    const searchBar = S.entries.length ? `<div class="search-row rv">
+      <div class="search-box">
+        <input type="search" id="actSearch" class="search-input" value="${esc(searchQ)}" placeholder="Search notes, categories, amounts" aria-label="Search spends">
+        <button type="button" class="search-clear" id="actClear" data-act="clear-search" aria-label="Clear search" ${searchQ ? '' : 'hidden'}>×</button>
+      </div>
+      <button type="button" class="chip scope-chip" role="switch" aria-checked="${searchAll}" data-act="toggle-scope">All months</button>
+    </div>` : '';
     return `
-      <header class="top rv"><div><h1>Activity</h1><p>${monthLabel(viewMonth)}</p></div>${stepper()}</header>
-      ${es.length ? `<p class="summary-line rv"><b>${inrX(shownTotal)}</b> across ${plural(es.length, 'spend')}${filter !== 'all' ? ` on ${esc(filter === 'other' ? 'Other' : itemName(filter))}` : ''}. Tap one to edit.</p>` : ''}
-      ${chips}${body}`;
+      <header class="top rv"><div><h1>Activity</h1><p>${searchAll ? 'All months' : monthLabel(viewMonth)}</p></div>${searchAll ? '' : stepper()}</header>
+      ${searchBar}
+      <div id="actBody">${activityBody()}</div>`;
   }
 
   /* ================= GOALS ================= */
@@ -475,6 +503,16 @@
     if (m.slack >= 0) return [m.slack === 0 ? `Right on time for ${monthShort(g.by)}.` : `${dur(m.slack)} ahead of ${monthShort(g.by)}.`, 'good-t'];
     return [`${dur(-m.slack)} behind ${monthShort(g.by)}. Save ${inr(m.needPerMonth)} a month to catch up.`, 'over-t'];
   }
+
+  function goalAllocation() {
+    const allocated = sum(S.goals.filter(x => x.monthly > 0 && fundOf(x) < cashNeed(x)), x => x.monthly);
+    const avail = Math.max(planSavings(), 0);
+    return { allocated, avail, excess: Math.max(allocated - avail, 0) };
+  }
+  const allocWarnHtml = (i = 1) => {
+    const a = goalAllocation();
+    return a.excess > 0 ? `<div class="callout warn slim rv" style="--i:${i};margin:0 0 20px"><p>Your goals allocate <b>${inr(a.allocated)}/month</b>, which is <b>${inr(a.excess)}</b> more than the ${inr(a.avail)} your Plan leaves.</p></div>` : '';
+  };
 
   function goalTop(g) {
     const m = goalMath(g), [status, cls] = goalStatus(g, m);
@@ -500,6 +538,7 @@
         <div class="meter ${m.fund <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
         <p class="status ${cls}">${status}</p>
       </section>
+      ${g.monthly > 0 ? allocWarnHtml(2) : ''}
       <div class="facts rv" style="--i:2">${facts.map(([k, v, d]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span><span class="d">${d}</span></div>`).join('')}</div>`;
   }
 
@@ -550,6 +589,7 @@
       : `<div class="list rv" style="--i:1"><div class="empty-state"><strong>What are you saving for?</strong>A house, a car, a trip, an emergency fund. Add a goal and Nest shows when you get there.<br><button class="primary" data-act="new-goal">Add a goal</button></div></div>`;
     return `
       <header class="top rv"><div><h1>Goals</h1><p>${S.goals.length ? `${big(total)} saved across ${plural(S.goals.length, 'goal')}` : 'Save toward the things you want'}</p></div></header>
+      ${allocWarnHtml(1)}
       ${body}
       <section class="section rv" style="--i:2"><div class="sec-head"><h2>Savings by month</h2><span class="aside">tap a month</span></div>${monthsHtml()}</section>`;
   }
@@ -826,8 +866,8 @@
     const biggest = st.es.reduce((a, b) => (!a || b.amount > a.amount ? b : a), null);
     const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const byDow = [0, 0, 0, 0, 0, 0, 0];
-    st.es.forEach(e => { byDow[new Date(e.date + 'T00:00:00').getDay()] += e.amount; });
+    const byDow = [0, 0, 0, 0, 0, 0, 0], dowCounts = [0, 0, 0, 0, 0, 0, 0];
+    st.es.forEach(e => { const d = new Date(e.date + 'T00:00:00').getDay(); byDow[d] += e.amount; dowCounts[d] += 1; });
     let peakDow = -1, peakAmt = 0;
     byDow.forEach((v, idx) => { if (v > peakAmt) { peakAmt = v; peakDow = idx; } });
     const avgDaily = st.spent / daysElapsed;
@@ -841,7 +881,7 @@
         <div class="fact"><span class="k">Heaviest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : '—'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} total` : 'no spends yet'}</span></div>
       </div>`;
 
-    // 3. Spending by Day of Week Vertical Column Chart
+    // 3. Spending by Day of Week Vertical Column Chart (tap a day to inspect)
     const dowMax = Math.max(peakAmt, 1);
     const dW = 320, dH = 136, dTop = 22, dBot = 24, dPlotH = dH - dTop - dBot;
     const dowCols = byDow.map((v, idx) => {
@@ -850,12 +890,20 @@
       const x = idx * slot + (slot - bw) / 2;
       const bh = v > 0 ? Math.max((v / dowMax) * dPlotH, 4) : 2;
       const y = dTop + (dPlotH - bh);
+      const isSel = selectedDow === idx;
       const isPeak = idx === peakDow && v > 0;
-      return `
-        ${v > 0 ? `<text class="c-val ${isPeak ? 'is-peak' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle">${compactInr(v)}</text>` : ''}
-        <rect class="c-col ${v === 0 ? 'is-zero' : isPeak ? 'is-peak' : ''}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" rx="5"/>
-        <text class="c-axis" x="${(x + bw / 2).toFixed(1)}" y="${dH - 6}" text-anchor="middle">${dayShort[idx]}</text>`;
+      return `<g class="c-hit" data-act="pick-dow" data-dow="${idx}" role="button" tabindex="0" aria-pressed="${isSel}" aria-label="${dayNames[idx]}: ${inr(v)} across ${plural(dowCounts[idx], 'spend')}">
+        <rect class="c-hit-bg ${isSel ? 'is-sel' : ''}" x="${(idx * slot + 2).toFixed(1)}" y="4" width="${(slot - 4).toFixed(1)}" height="${dH - 8}" rx="8"/>
+        ${v > 0 ? `<text class="c-val ${isSel || isPeak ? 'is-peak' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle">${compactInr(v)}</text>` : ''}
+        <rect class="c-col ${v === 0 ? 'is-zero' : isSel || isPeak ? 'is-peak' : ''}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw}" height="${bh.toFixed(1)}" rx="5"/>
+        <text class="c-axis ${isSel ? 'is-sel' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${dH - 6}" text-anchor="middle">${dayShort[idx]}</text>
+      </g>`;
     }).join('');
+    const dowNote = selectedDow >= 0
+      ? (dowCounts[selectedDow]
+        ? `<b>${dayNames[selectedDow]}</b>: ${inrX(byDow[selectedDow])} across ${plural(dowCounts[selectedDow], 'spend')} (avg ${inr(byDow[selectedDow] / dowCounts[selectedDow])})`
+        : `<b>${dayNames[selectedDow]}</b>: no spends logged`)
+      : (peakDow >= 0 ? 'Tap any day to inspect its breakdown' : 'Log spends to see weekday patterns');
     const dowChart = `
       <section class="section rv" style="--i:${i++}">
         <div class="sec-head"><h2>By day of week</h2><span class="aside">${peakDow >= 0 ? `peaks on ${dayNames[peakDow]}` : 'no spends yet'}</span></div>
@@ -864,6 +912,7 @@
             <line class="c-grid" x1="6" y1="${dTop + dPlotH}" x2="${dW - 6}" y2="${dTop + dPlotH}"/>
             ${dowCols}
           </svg>
+          <p class="chart-note">${dowNote}</p>
         </div>
       </section>`;
 
@@ -886,7 +935,7 @@
         }).join('')}</div>`
       : `<div class="list"><div class="empty-state"><strong>No spending insights yet</strong>Log spends in ${mName(viewMonth)} to see your top categories and habits.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
 
-    // 4. 6-Month Spent vs. Saved Grouped Bar Graph
+    // 4. 6-Month Spent vs. Saved Grouped Bar Graph (tap a month to switch Insights to it)
     const trendStart = Math.max(mIdx(firstMonth()), mIdx(viewMonth) - 5);
     const trendMonths = [];
     for (let k = trendStart; k <= mIdx(viewMonth); k++) trendMonths.push(mKey(k));
@@ -904,10 +953,13 @@
       const sh = r.spent > 0 ? Math.max((r.spent / maxBar) * tPlotH, 3) : 2;
       const vh = Math.abs(r.saved) > 0 ? Math.max((Math.abs(r.saved) / maxBar) * tPlotH, 3) : 2;
       const lbl = mName(r.m).slice(0, 3) + (r.m.slice(0, 4) !== thisMonth().slice(0, 4) ? ` '${r.m.slice(2, 4)}` : '');
-      return `
+      const isCur = r.m === viewMonth;
+      return `<g class="c-hit" data-act="pick-trend" data-m="${r.m}" role="button" tabindex="0" aria-pressed="${isCur}" aria-label="${monthLabel(r.m)}: spent ${inr(r.spent)}, saved ${inr(r.saved)}">
+        <rect class="c-hit-bg ${isCur ? 'is-sel' : ''}" x="${(tL + idx * tSlot + 3).toFixed(1)}" y="6" width="${Math.max(tSlot - 6, 20).toFixed(1)}" height="${tH - 10}" rx="8"/>
         <rect class="c-col ${r.spent === 0 ? 'is-zero' : ''}" x="${(cx - tBw - 1.5).toFixed(1)}" y="${(tT + tPlotH - sh).toFixed(1)}" width="${tBw}" height="${sh.toFixed(1)}" rx="4"/>
         <rect class="c-col ${r.saved < 0 ? 'is-over' : 'is-save'}" x="${(cx + 1.5).toFixed(1)}" y="${(tT + tPlotH - vh).toFixed(1)}" width="${tBw}" height="${vh.toFixed(1)}" rx="4"/>
-        <text class="c-axis" x="${cx.toFixed(1)}" y="${tH - 6}" text-anchor="middle">${lbl}</text>`;
+        <text class="c-axis ${isCur ? 'is-sel' : ''}" x="${cx.toFixed(1)}" y="${tH - 6}" text-anchor="middle">${lbl}</text>
+      </g>`;
     }).join('');
     const trendHtml = `
       <div class="pane chart-card">
@@ -919,6 +971,7 @@
           <span><i class="sw-spent"></i>Avg spent ${inr(avgTrendSpend)}</span>
           <span><i class="sw-save"></i>Avg saved ${inr(avgTrendSave)}</span>
         </div>
+        <p class="chart-note"><b>${mName(viewMonth)}</b>: ${inr(st.spent)} spent, ${st.onTrack < 0 ? `${inr(-st.onTrack)} over` : `${inr(st.onTrack)} saved`}${trendRows.length > 1 ? ' · tap any month to view' : ''}</p>
       </div>`;
 
     // Rule-based watchouts & highlights
@@ -1175,8 +1228,8 @@
 
   const actions = {
     nav: t => go(t.dataset.view),
-    prev: () => { if (viewMonth <= firstMonth()) return; viewMonth = addMonths(viewMonth, -1); haptic(); render(true, -1); },
-    next: () => { if (viewMonth < thisMonth()) { viewMonth = addMonths(viewMonth, 1); haptic(); render(true, 1); } },
+    prev: () => { if (viewMonth <= firstMonth()) return; viewMonth = addMonths(viewMonth, -1); selectedDow = -1; haptic(); render(true, -1); },
+    next: () => { if (viewMonth < thisMonth()) { viewMonth = addMonths(viewMonth, 1); selectedDow = -1; haptic(); render(true, 1); } },
     add: t => openSheet(t.dataset.item, null, toNum(t.dataset.amt || 0)),
     edit: t => { const e = S.entries.find(x => x.id === t.dataset.id); if (e) openSheet(null, e); },
     'sheet-close': () => closeSheet(),
@@ -1207,7 +1260,11 @@
       withUndo(`${it.name} marked unpaid`, () => { const ids = new Set(viaPay.map(e => e.id)); S.entries = S.entries.filter(e => !ids.has(e.id)); });
     },
     filter: t => { filter = t.dataset.f; render(); },
-    'insight-filter': t => { filter = t.dataset.f; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
+    'clear-search': () => { searchQ = ''; const inp = $('#actSearch'); if (inp) { inp.value = ''; inp.focus(); } const clr = $('#actClear'); if (clr) clr.hidden = true; const b = $('#actBody'); if (b) b.innerHTML = activityBody(); },
+    'toggle-scope': () => { searchAll = !searchAll; haptic(); render(); },
+    'pick-dow': t => { const d = +t.dataset.dow; selectedDow = selectedDow === d ? -1 : d; haptic(); render(); },
+    'pick-trend': t => { const m = t.dataset.m; if (!isMonth(m) || m === viewMonth) return; const dir = m < viewMonth ? -1 : 1; viewMonth = m; selectedDow = -1; haptic(); render(true, dir); },
+    'insight-filter': t => { filter = t.dataset.f; searchAll = false; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
     move: () => {
       const amount = toNum($('#moveAmt').value); if (amount <= 0) { $('#moveAmt').focus(); return; }
       const g = goalOf(moveGoal) || S.goals[0]; if (!g) return;
@@ -1311,7 +1368,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home'];
+    const FAST = ['key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
@@ -1321,6 +1378,12 @@
   const LIMITS = { price: [0, 1e12], downPct: [0, 100], feesPct: [0, 100], rate: [0, 50], years: [0, 40], start: [0, 1e12], monthly: [0, 1e10] };
   document.addEventListener('input', e => {
     const el = e.target, d = el.dataset;
+    if (el.id === 'actSearch') {
+      searchQ = el.value;
+      const clr = $('#actClear'); if (clr) clr.hidden = !searchQ;
+      const b = $('#actBody'); if (b) b.innerHTML = activityBody();
+      return;
+    }
     // Any typed edit ends the chance to undo the last action, so Undo never wipes it.
     if (undoFn && !el.closest('#sheet')) { undoFn = null; clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
     if ('words' in d) { const h = el.parentElement.querySelector('.words'); const n = toNum(el.value); if (h) h.textContent = n >= 1000 ? `= ₹${lakhWords(n)}` : ''; }
