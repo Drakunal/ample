@@ -155,20 +155,25 @@
   /* ================= counters ================= */
   const shown = {};
   const reduce = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const num = (n, key, fmt = 'inr') => `<span class="num" data-count="${n}" data-key="${key}" data-fmt="${fmt}">${fmt === 'big' ? big(n) : inr(n)}</span>`;
+  // Money is split into a lighter currency mark and the figure, so big numbers read cleanly.
+  const parts = s => { const k = s.indexOf('₹'); return [s.slice(0, k + 1), s.slice(k + 1)]; };
+  const money = s => { const [c, v] = parts(s); return `<span class="cur">${c}</span><span class="fig">${v}</span>`; };
+  const num = (n, key, fmt = 'inr') => `<span class="num money" data-count="${n}" data-key="${key}" data-fmt="${fmt}">${money(fmt === 'big' ? big(n) : inr(n))}</span>`;
+  const paint = (el, s) => { const [c, v] = parts(s); const a = el.firstChild, b = el.lastChild; if (a.textContent !== c) a.textContent = c; b.textContent = v; };
   function runCounters(root) {
     $$('[data-count]', root).forEach(el => {
       const key = el.dataset.key, to = +el.dataset.count, f = el.dataset.fmt === 'big' ? big : inr;
       const from = key in shown ? shown[key] : 0;
       shown[key] = to;
-      if (from === to || reduce()) { el.textContent = f(to); return; }
-      const t0 = performance.now(), d = 750;
+      if (from === to || reduce()) { paint(el, f(to)); return; }
+      const t0 = performance.now(), d = 900;
       const step = now => {
+        if (!el.isConnected) return;
         const p = Math.min((now - t0) / d, 1);
-        el.textContent = f(from + (to - from) * (1 - Math.pow(1 - p, 3)));
+        paint(el, f(from + (to - from) * (1 - Math.pow(1 - p, 4))));
         if (p < 1) requestAnimationFrame(step);
       };
-      el.textContent = f(from);
+      paint(el, f(from));
       requestAnimationFrame(step);
     });
   }
@@ -176,14 +181,19 @@
   /* ================= shared bits ================= */
   const NAV = [['home', 'Home'], ['activity', 'Activity'], ['house', 'House'], ['plan', 'Plan']];
   function renderNav() {
+    const idx = NAV.findIndex(([v]) => v === view);
     $$('[data-nav]').forEach(n => {
       n.innerHTML = NAV.map(([v, l]) => `<button data-act="nav" data-view="${v}" ${v === view ? 'aria-current="page"' : ''}>${l}</button>`).join('');
     });
+    $$('.tabbar, .rail-links').forEach(n => n.style.setProperty('--idx', idx));
   }
+  const chev = d => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="${d}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const tick = '<svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.5 7.4l2.9 2.9 6.1-6.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const stepper = () => `<div class="stepper">
-      <button data-act="prev" aria-label="Previous month">‹</button>
-      <button data-act="next" aria-label="Next month" ${viewMonth >= thisMonth() ? 'disabled' : ''}>›</button>
+      <button data-act="prev" aria-label="Previous month">${chev('M10 3.5L5.5 8l4.5 4.5')}</button>
+      <button data-act="next" aria-label="Next month" ${viewMonth >= thisMonth() ? 'disabled' : ''}>${chev('M6 3.5L10.5 8 6 12.5')}</button>
     </div>`;
+  let justPaid = null;
   const disclose = (key, title, body, i) => `
     <section class="disclose rv ${open[key] ? 'open' : ''}" style="--i:${i}" data-key="${key}">
       <button data-act="toggle" data-key="${key}" aria-expanded="${!!open[key]}"><h2>${title}</h2><span class="chev" aria-hidden="true"></span></button>
@@ -212,18 +222,18 @@
         <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${num(st.onTrack, 'h-save')}</span>
         <span class="sub">${st.onTrack < 0 ? `Spending is ${inr(-st.onTrack)} more than your take-home` : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} take-home`}</span>
         ${flow}
-        <div class="legend">
-          <span><i style="background:var(--accent)"></i>Spent <b>${inr(st.spent)}</b></span>
-          <span><i style="background:var(--accent-2)"></i>Still planned <b>${inr(st.left)}</b></span>
-          <span><i style="background:var(--good)"></i>Saving <b>${inr(saveAmt)}</b></span>
+        <div class="stats">
+          <div><span class="k"><i class="sw-spent"></i>Spent</span><span class="v">${inr(st.spent)}</span></div>
+          <div><span class="k"><i class="sw-plan"></i>Still planned</span><span class="v">${inr(st.left)}</span></div>
+          <div><span class="k"><i class="sw-save"></i>Saving</span><span class="v">${inr(saveAmt)}</span></div>
         </div>
       </section>`;
 
     let callout = '';
     if (isNow) {
       callout = st.overBy > 0
-        ? `<div class="callout warn rv" style="--i:${i++}"><p>Over budget this month. That comes out of savings.</p><strong>${inr(st.overBy)}</strong></div>`
-        : `<div class="callout rv" style="--i:${i++}"><p>Everyday spending left, ${plural(dLeft, 'day')} to go. About ${inr(st.varLeft / Math.max(dLeft, 1))} a day.</p><strong>${inr(st.varLeft)}</strong></div>`;
+        ? `<div class="callout warn rv" style="--i:${i++}"><span class="k">Over budget</span><strong>${inr(st.overBy)}</strong><p>That comes out of what you save this month.</p></div>`
+        : `<div class="callout rv" style="--i:${i++}"><span class="k">You can spend about</span><strong>${inr(st.varLeft / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(st.varLeft)}</b>everyday left, ${plural(dLeft, 'day')} to go</p></div>`;
     }
 
     // Bills
@@ -234,9 +244,11 @@
       const s = st.by[b.id] || 0, paid = s >= b.planned && b.planned > 0, part = s > 0 && !paid;
       return `<div class="bill ${paid ? 'paid' : ''}">
         <div class="name"><b>${esc(b.name)}</b><small>${part ? `${inr(s)} paid, ${inr(b.planned - s)} due` : inr(b.planned)}</small></div>
-        <button class="pay ${paid ? 'done' : ''}" data-act="${paid ? 'unpay' : 'pay'}" data-item="${b.id}" aria-pressed="${paid}">${paid ? 'Paid ✓' : 'Pay'}</button>
+        <button class="pay ${paid ? 'done' : ''} ${justPaid === b.id ? 'just' : ''}" data-act="${paid ? 'unpay' : 'pay'}" data-item="${b.id}" aria-pressed="${paid}">${paid ? `${tick}Paid` : 'Pay'}</button>
       </div>`;
     }).join('');
+    justPaid = null;
+    const pips = bills.length > 1 && bills.length <= 16 ? `<div class="pips" aria-hidden="true">${bills.map((_, k) => `<i class="${k < paidCount ? 'on' : ''}"></i>`).join('')}</div>` : '';
 
     const catRows = list => list.map(c => {
       const s = st.by[c.id] || 0, rem = c.planned - s;
@@ -253,9 +265,9 @@
     const wants = S.items.filter(x => !x.fixed && x.group === 'wants');
     const leftOf = list => sum(list, c => Math.max(c.planned - (st.by[c.id] || 0), 0));
 
-    const sec = (title, aside, body) => body ? `<section class="section rv" style="--i:${i++}">
+    const sec = (title, aside, body, extra = '') => body ? `<section class="section rv" style="--i:${i++}">
         <div class="sec-head"><h2>${title}</h2><span class="aside">${aside}</span></div>
-        <div class="list">${body}</div></section>` : '';
+        ${extra}<div class="list">${body}</div></section>` : '';
 
     const other = st.other > 0 ? sec('Unplanned', inr(st.other), `<button class="cat" data-act="nav" data-view="activity"><span class="name">Spends not in your plan</span><span class="left">${inr(st.other)}</span></button>`) : '';
 
@@ -276,7 +288,7 @@
     return `
       <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1><p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : 'Past month, still editable'}</p></div>${stepper()}</header>
       ${hero}${callout}
-      ${sec('Bills', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows)}
+      ${sec('Bills', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
       ${sec('Everyday', `${inr(leftOf(everyday))} left`, catRows(everyday))}
       ${sec('Wants', `${inr(leftOf(wants))} left`, catRows(wants))}
       ${other}${fundBit}`;
@@ -306,7 +318,7 @@
           <span class="txt"><b>${esc(itemName(e.itemId))}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span>
           <span class="amt">${inr(e.amount)}</span></button>`).join('')}</div>
       </section>`).join('')
-      : `<div class="list rv"><div class="empty-state"><strong>Nothing logged yet</strong>Spends you add in ${mName(viewMonth)} show up here. Tap one to edit it.</div></div>`;
+      : `<div class="list rv"><div class="empty-state"><strong>Nothing logged yet</strong>Spends you add in ${mName(viewMonth)} show up here. Tap one to edit it.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
 
     return `
       <header class="top rv"><div><h1>Activity</h1><p>${monthLabel(viewMonth)}</p></div>${stepper()}</header>
@@ -411,10 +423,10 @@
     const w = sum(S.items.filter(i => i.group === 'wants'), i => i.planned);
     const s = inc - n - w, tot = Math.max(inc, n + w, 1);
     return `<div class="split"><i class="n" style="width:${n / tot * 100}%"></i><i class="w" style="width:${w / tot * 100}%"></i>${s > 0 ? `<i class="s" style="width:${s / tot * 100}%"></i>` : ''}</div>
-      <div class="legend">
-        <span><i style="background:var(--accent)"></i>Needs <b>${inr(n)}</b> ${pct(n, inc)}%</span>
-        <span><i style="background:var(--accent-2)"></i>Wants <b>${inr(w)}</b> ${pct(w, inc)}%</span>
-        <span><i style="background:var(--good)"></i>Save <b class="${s < 0 ? 'over-t' : ''}">${inr(s)}</b> ${pct(s, inc)}%</span>
+      <div class="stats">
+        <div><span class="k"><i class="sw-spent"></i>Needs ${pct(n, inc)}%</span><span class="v">${inr(n)}</span></div>
+        <div><span class="k"><i class="sw-plan"></i>Wants ${pct(w, inc)}%</span><span class="v">${inr(w)}</span></div>
+        <div><span class="k"><i class="sw-save"></i>Save ${pct(s, inc)}%</span><span class="v ${s < 0 ? 'over-t' : ''}">${inr(s)}</span></div>
       </div>`;
   }
 
@@ -491,18 +503,21 @@
 
   /* ================= render ================= */
   const PAGES = { home: viewHome, activity: viewActivity, house: viewHouse, plan: viewPlan };
-  function render(enter = false) {
+  function render(enter = false, dir = 0) {
     renderNav();
     document.body.dataset.view = view;
     const main = $('#main');
+    main.style.setProperty('--dx', `${dir * 18}px`);
+    main.classList.remove('enter');
     main.innerHTML = PAGES[view]();
-    main.classList.toggle('enter', enter);
+    if (enter) { void main.offsetWidth; main.classList.add('enter'); }
     runCounters(main);
     renderSide();
   }
   function go(v) {
     if (v === view) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-    view = v; render(true); window.scrollTo(0, 0);
+    const order = NAV.map(([k]) => k), dir = Math.sign(order.indexOf(v) - order.indexOf(view));
+    view = v; window.scrollTo(0, 0); render(true, dir);
   }
 
   /* ================= sheet ================= */
@@ -510,7 +525,7 @@
   const sh = { editing: null, item: null, date: todayISO(), amt: '', all: false };
 
   $('#keypad').innerHTML = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back']
-    .map(k => `<button type="button" data-act="key" data-k="${k}" ${k === 'back' ? 'class="back" aria-label="Delete digit"' : ''}>${k === 'back' ? '⌫' : k}</button>`).join('');
+    .map(k => `<button type="button" data-act="key" data-k="${k}" ${k === 'back' ? 'class="back" aria-label="Delete digit"' : ''}>${k === 'back' ? '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7 6-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' : k}</button>`).join('');
 
   function chipOrder() {
     const since = daysAgoISO(90), uses = {};
@@ -647,17 +662,17 @@
   }
 
   /* ================= actions ================= */
-  const refreshHouse = () => { const el = $('#houseTop'); if (el) { el.innerHTML = houseTop(); runCounters(el); } renderSide(); };
+  const refreshHouse = () => { const el = $('#houseTop'); if (el) { el.classList.add('static'); el.innerHTML = houseTop(); runCounters(el); } renderSide(); };
   const refreshPlan = () => {
-    const el = $('#planTotals'); if (el) el.innerHTML = planTotals();
+    const el = $('#planTotals'); if (el) { el.classList.add('static'); el.innerHTML = planTotals(); }
     ['needs', 'wants'].forEach(g => { const t = document.querySelector(`[data-gtotal="${g}"]`); if (t) t.textContent = inr(sum(S.items.filter(i => i.group === g), i => i.planned)); });
     renderSide();
   };
 
   const actions = {
     nav: t => go(t.dataset.view),
-    prev: () => { viewMonth = addMonths(viewMonth, -1); haptic(); render(true); },
-    next: () => { if (viewMonth < thisMonth()) { viewMonth = addMonths(viewMonth, 1); haptic(); render(true); } },
+    prev: () => { viewMonth = addMonths(viewMonth, -1); haptic(); render(true, -1); },
+    next: () => { if (viewMonth < thisMonth()) { viewMonth = addMonths(viewMonth, 1); haptic(); render(true, 1); } },
     add: t => openSheet(t.dataset.item),
     edit: t => { const e = S.entries.find(x => x.id === t.dataset.id); if (e) openSheet(null, e); },
     'sheet-close': () => closeSheet(),
@@ -666,13 +681,13 @@
       if (id) { haptic('MEDIUM'); withUndo('Spend deleted', () => { S.entries = S.entries.filter(e => e.id !== id); }); }
     },
     key: t => pressKey(t.dataset.k),
-    'pick-item': t => { sh.item = t.dataset.id; haptic(); renderChips(); renderAmt(false); },
+    'pick-item': t => { sh.item = t.dataset.id; haptic(); $$('#fItems .chip').forEach(c => c.setAttribute('aria-checked', String(c.dataset.id === sh.item))); renderAmt(false); },
     'pick-date': t => { sh.date = t.dataset.d === '0' ? todayISO() : daysAgoISO(1); haptic(); renderDate(); },
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
       const amount = Math.max(it.planned - (stats(viewMonth).by[it.id] || 0), 0); if (!amount) return;
       const date = viewMonth === thisMonth() ? todayISO() : `${viewMonth}-01`;
-      haptic('MEDIUM');
+      haptic('MEDIUM'); justPaid = it.id;
       withUndo(`${it.name} paid, ${inr(amount)}`, () => S.entries.push({ id: uid(), itemId: it.id, amount, note: '', date, at: Date.now() }));
     },
     unpay: t => {
