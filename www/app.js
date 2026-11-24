@@ -352,6 +352,7 @@
       <button data-act="next" aria-label="Next month" ${viewMonth >= thisMonth() ? 'disabled' : ''}>${chev('M6 3.5L10.5 8 6 12.5')}</button>
     </div>`;
   let justPaid = null;
+  let justAdded = null;   // { id, itemId } of the spend just logged, for a brief highlight
   const disclose = (key, title, body, i) => `
     <section class="disclose rv ${open[key] ? 'open' : ''}" style="--i:${i}" data-key="${key}">
       <button data-act="toggle" data-key="${key}" aria-expanded="${!!open[key]}"><h2>${title}</h2><span class="chev" aria-hidden="true"></span></button>
@@ -419,7 +420,7 @@
       const s = st.by[c.id] || 0, rem = c.planned - s;
       const w = c.planned > 0 ? Math.min(s / c.planned * 100, 100) : (s > 0 ? 100 : 0);
       const cls = rem < 0 ? 'is-over' : (s > 0 && rem === 0 ? 'is-done' : '');
-      return `<button class="cat" data-act="add" data-item="${c.id}" aria-label="${esc(c.name)}: ${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} left`} of ${inr(c.planned)}. Tap to add a spend">
+      return `<button class="cat ${justAdded && justAdded.itemId === c.id ? 'just' : ''}" data-act="add" data-item="${c.id}" aria-label="${esc(c.name)}: ${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} left`} of ${inr(c.planned)}. Tap to add a spend">
         <span class="name">${esc(c.name)}</span>
         <span class="left ${rem < 0 ? 'over-t' : ''}">${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} <small>left</small>`}</span>
         <span class="bar ${cls}"><i style="--w:${w}%"></i></span>
@@ -506,7 +507,7 @@
     const allBtn = !searchAll ? '<br><button class="secondary" data-act="toggle-scope" style="margin-top:16px">Search all months</button>' : '';
     const body = es.length ? `<div class="list days rv" style="--i:1">${Object.keys(days).map(d => `
         <div class="day-sub"><span>${relDay(d)}</span><span class="num">${inrX(sum(days[d], e => e.amount))}</span></div>
-        ${days[d].map(e => `<button class="entry" data-act="edit" data-id="${e.id}">
+        ${days[d].map(e => `<button class="entry ${justAdded && justAdded.id === e.id ? 'just' : ''}" data-act="edit" data-id="${e.id}">
           <span class="txt"><b>${esc(itemName(e.itemId))}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span>
           <span class="amt">${inrX(e.amount)}</span></button>`).join('')}`).join('')}</div>`
       : (q || filter !== 'all'
@@ -1170,7 +1171,7 @@
     const existing = sh.editing && S.entries.find(x => x.id === sh.editing);
     const before = JSON.stringify(S), monthBefore = viewMonth;
     if (existing) { Object.assign(existing, { itemId, amount, note, date }); delete existing.via; }
-    else S.entries.push({ id: uid(), itemId, amount, note, date, at: Date.now() });
+    else { const nid = uid(); S.entries.push({ id: nid, itemId, amount, note, date, at: Date.now() }); justAdded = { id: nid, itemId }; setTimeout(() => { justAdded = null; }, 2600); }
     save();
     haptic('MEDIUM');
     closeSheet();
@@ -1178,7 +1179,7 @@
     // A new spend must be visible: drop a search or filter that would hide it.
     if (!existing && (searchQ || filter !== 'all')) { searchQ = ''; filter = 'all'; }
     render();
-    toast(existing ? 'Spend updated' : `${inrX(amount)} added to ${itemName(itemId)}`, () => { S = JSON.parse(before); viewMonth = monthBefore; save({ force: true }); render(); });
+    toast(existing ? 'Spend updated' : `${inrX(amount)} added to ${itemName(itemId)}`, true, () => { S = JSON.parse(before); viewMonth = monthBefore; save({ force: true }); render(); });
   });
 
   // Swipe the sheet down to close it
@@ -1213,8 +1214,11 @@
   sheet.inert = true;
 
   /* ================= toast ================= */
-  function toast(msg, undo) {
+  function toast(msg, ok, undo) {
+    if (typeof ok === 'function') { undo = ok; ok = false; }
     const t = $('#toast');
+    t.classList.toggle('ok', !!ok);
+    if (ok) { t.classList.remove('show'); void t.offsetWidth; }
     undoFn = undo || null;
     t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? '<button data-act="undo">Undo</button>' : '');
     t.classList.add('show');
@@ -1555,6 +1559,30 @@
     fullH = Math.max(fullH, window.innerHeight);
     document.body.classList.toggle('kb', window.innerHeight < fullH - 150);
   });
+
+  // Swipe left or right anywhere on a page to move between tabs.
+  (() => {
+    let x0 = null, y0 = 0, t0 = 0;
+    const blocked = el => el.closest('input, textarea, select, #fItems, .filters, .seg, .chart-svg, .flow, .split, .sheet');
+    document.addEventListener('touchstart', e => {
+      x0 = null;
+      if (e.touches.length !== 1 || sheet.classList.contains('open')) return;
+      const t = e.touches[0];
+      if (t.clientX < 28 || t.clientX > window.innerWidth - 28) return;   // leave the edges to Android's back gesture
+      if (blocked(e.target)) return;
+      x0 = t.clientX; y0 = t.clientY; t0 = Date.now();
+    }, { passive: true });
+    document.addEventListener('touchend', e => {
+      if (x0 === null) return;
+      const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0, dt = Date.now() - t0;
+      x0 = null;
+      if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8 || dt > 700) return;
+      const order = NAV.map(([k]) => k), idx = order.indexOf(view), next = order[idx + (dx < 0 ? 1 : -1)];
+      if (!next) return;
+      haptic();
+      go(next);
+    }, { passive: true });
+  })();
 
   // Shrink the Add spend button while scrolling down, bring it back on the way up.
   let lastY = 0;

@@ -1,46 +1,64 @@
 /* ================= fonts ================= */
+/* Figtree: warm, open text face. Newsreader: a calm book serif for titles and the big numbers. Both SIL OFL 1.1. */
 @font-face {
-  font-family: 'Geist';
-  font-style: normal; font-display: swap; font-weight: 100 900;
-  src: url(fonts/geist-latin-wght-normal.woff2) format('woff2');
+  font-family: 'Figtree';
+  font-style: normal; font-display: swap; font-weight: 300 900;
+  src: url(fonts/figtree-latin-wght-normal.woff2) format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: 'Geist';
-  font-style: normal; font-display: swap; font-weight: 100 900;
-  src: url(fonts/geist-latin-ext-wght-normal.woff2) format('woff2');
+  font-family: 'Figtree';
+  font-style: normal; font-display: swap; font-weight: 300 900;
+  src: url(fonts/figtree-latin-ext-wght-normal.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Newsreader';
+  font-style: normal; font-display: swap; font-weight: 200 800;
+  src: url(fonts/newsreader-latin-wght-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Newsreader';
+  font-style: normal; font-display: swap; font-weight: 200 800;
+  src: url(fonts/newsreader-latin-ext-wght-normal.woff2) format('woff2');
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 /* ================= tokens ================= */
+/* Theme "Tide": soft stone by day, deep slate-teal by night, one sea-glass accent.
+   Sea-glass means saving and good news, coral means over budget, slate means spending. */
 :root {
-  --bg: #F4F5F4;
-  --surface: #FFFFFF;
-  --sunk: #ECEEEC;
-  --press: #E3E6E4;
-  --ink: #0E1110;
-  --ink-2: #3A403D;
-  --muted: #626965;
-  --faint: #A3A9A6;
-  --line: rgba(14, 17, 16, .075);
-  --line-2: rgba(14, 17, 16, .14);
-  --track: #E5E8E6;
-  --fill: #2B302E;            /* neutral progress */
-  --plan: rgba(14, 17, 16, .22);
-  --accent: #0A7A4F;
-  --accent-press: #08663F;
-  --accent-soft: #E1F1E8;
+  --bg: #F1F1EE;
+  --surface: #FBFBF9;
+  --sunk: #E8E8E3;
+  --press: #DEDED8;
+  --ink: #222A2B;
+  --ink-2: #465150;
+  --muted: #5F6A68;
+  --faint: #A3AAA8;
+  --line: rgba(34, 42, 43, .08);
+  --line-2: rgba(34, 42, 43, .15);
+  --track: #E3E3DD;
+  --fill: #5B6664;            /* neutral spending */
+  --plan: rgba(34, 42, 43, .45);
+  --accent: #2B7A70;
+  --accent-press: #23675E;
+  --accent-soft: #DCEDE9;
   --accent-ink: #FFFFFF;
-  --accent-on-ink: #6BE3A9;   /* accent text on an ink surface (toast) */
-  --over: #C4362B;
-  --over-soft: #FBE9E6;
-  --scrim: rgba(6, 9, 8, .42);
-  --bar-bg: rgba(244, 245, 244, .9);
+  --accent-on-ink: #94D9CC;   /* accent text on an ink surface (toast) */
+  --over: #B5473F;
+  --over-soft: #F6E5E1;
+  --scrim: rgba(20, 28, 30, .36);
+  --bar-bg: rgba(241, 241, 238, .9);
+  --lift: 0 1px 2px rgba(34, 42, 43, .04), 0 0 0 1px var(--line);
+  --peak: var(--ink);
 
-  --font: 'Geist', system-ui, -apple-system, Roboto, 'Segoe UI', sans-serif;
-  --r-s: 10px;
-  --r: 14px;
-  --r-l: 22px;
+  --font: 'Figtree', system-ui, -apple-system, Roboto, 'Segoe UI', sans-serif;
+  --display: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --r-s: 12px;
+  --r: 18px;
+  --r-l: 26px;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --spring: cubic-bezier(.32, .72, 0, 1);
   --pop: cubic-bezier(.34, 1.56, .64, 1);
@@ -52,28 +70,30 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0A0B0B;
-    --surface: #141615;
-    --sunk: #1B1E1D;
-    --press: #232726;
-    --ink: #EDF0EE;
-    --ink-2: #C4CAC6;
-    --muted: #8D9490;
-    --faint: #5C635F;
-    --line: rgba(255, 255, 255, .06);
-    --line-2: rgba(255, 255, 255, .11);
-    --track: #222625;
-    --fill: #D3D9D5;
-    --plan: rgba(237, 240, 238, .24);
-    --accent: #3DD68C;
-    --accent-press: #30BE7A;
-    --accent-soft: #0F2A1D;
-    --accent-ink: #03140B;
-    --accent-on-ink: #08703F;
-    --over: #FF7B6B;
-    --over-soft: #2E1512;
-    --scrim: rgba(0, 0, 0, .6);
-    --bar-bg: rgba(10, 11, 11, .88);
+    --bg: #15191B;
+    --surface: #1C2124;
+    --sunk: #232A2D;
+    --press: #2B3337;
+    --ink: #E6EAE8;
+    --ink-2: #BFC7C5;
+    --muted: #8F9A98;
+    --faint: #5D6866;
+    --line: rgba(230, 240, 238, .07);
+    --line-2: rgba(230, 240, 238, .13);
+    --track: #283033;
+    --fill: #9CA7A5;
+    --plan: rgba(230, 236, 234, .40);
+    --accent: #86CFC2;
+    --accent-press: #74BFB2;
+    --accent-soft: #1E3633;
+    --accent-ink: #0E2623;
+    --accent-on-ink: #1F6B61;
+    --over: #EE9C8E;
+    --over-soft: #3A2624;
+    --scrim: rgba(5, 10, 12, .55);
+    --bar-bg: rgba(21, 25, 27, .88);
+    --lift: 0 0 0 1px var(--line);
+    --peak: #C9D1CF;
     color-scheme: dark;
   }
 }
@@ -797,3 +817,136 @@ body.scrolled .fab { transform: translateY(160%) scale(.9); opacity: 0; pointer-
 .item .opts { flex-wrap: nowrap; }
 .item .move { border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 600; min-height: 36px; padding: 0 6px; white-space: nowrap; }
 .item .move:active { opacity: .6; }
+
+/* ================= theme: Tide ================= */
+/* Type: Figtree for reading and tapping, Newsreader for titles and the numbers that matter. */
+body { font-size: 15.5px; font-weight: 440; letter-spacing: 0; line-height: 1.5; }
+.top h1, .brand, .hero .big, .fund .big, #fAmount, .amount .cur, .callout strong, .side .v,
+.sec-head h2, .pane h2, .disclose > button h2, .nudge h2, .banner strong, .empty-state strong, .sheet-head h2 {
+  font-family: var(--display);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.top h1 { font-size: 34px; font-weight: 500; letter-spacing: -0.02em; line-height: 1.05; }
+.top p { font-size: 14px; }
+.brand { font-weight: 560; letter-spacing: -0.02em; font-size: 25px; }
+.hero .big { font-size: 60px; font-weight: 480; letter-spacing: -0.035em; line-height: .95; margin: 12px 0 14px; }
+.fund .big { font-size: 56px; font-weight: 480; letter-spacing: -0.035em; }
+.side .v { font-size: 38px; font-weight: 480; letter-spacing: -0.03em; }
+.callout strong { font-size: 34px; font-weight: 500; letter-spacing: -0.03em; }
+.callout strong small { font-family: var(--font); }
+.money .cur { font-size: .5em; font-weight: 450; vertical-align: .7em; opacity: .6; margin-right: .1em; }
+.sec-head h2, .disclose > button h2, .pane h2 { font-size: 21px; font-weight: 540; letter-spacing: -0.015em; }
+.nudge h2, .banner strong, .empty-state strong { font-size: 20px; font-weight: 540; letter-spacing: -0.01em; }
+.sheet-head h2 { font-size: 19px; font-weight: 540; letter-spacing: -0.01em; }
+.eyebrow { font-size: 14px; font-weight: 520; }
+.cat .name, .entry .txt b, .bill .name b { font-weight: 560; }
+.cat .left, .entry .amt, .stats .v, .gcard .gamt, .fact .v, .months .mrow .num { font-weight: 650; letter-spacing: -0.01em; }
+.fact .v { font-size: 20px; }
+
+/* Amount in the sheet: a big, calm serif figure */
+.amount .cur { font-size: 30px; font-weight: 400; margin-top: 12px; }
+#fAmount { font-size: 66px; font-weight: 460; letter-spacing: -0.035em; line-height: 1.05; }
+@media (max-height: 740px) { #fAmount { font-size: 56px; } }
+@media (max-height: 640px) { #fAmount { font-size: 46px; } }
+
+/* Surfaces: soft, roomy cards with a hairline, nothing floats */
+.list, .facts, .pane, .form-grid, .callout, .stepper button, .search-input { box-shadow: var(--lift); }
+.list > * + *, .mwrap + .mwrap, .gcard + .gcard, .gcard + .add-line, .inc + .inc { border-top-color: var(--line); }
+.section { margin-top: 40px; }
+.cat { padding: 16px 18px 15px; }
+.bill { padding-left: 18px; }
+.entry { padding-left: 18px; padding-right: 18px; }
+
+/* Progress: rounded, slightly thicker, gentle track */
+.bar { height: 7px; border-radius: 99px; }
+.bar i { border-radius: 99px; }
+.cat .bar { height: 6px; }
+.flow, .split { height: 14px; border-radius: 99px; gap: 3px; }
+.flow i, .split i, .flow i:first-child, .flow i:last-child, .flow i:only-child { border-radius: 0; }
+@keyframes reveal { from { clip-path: inset(0 100% 0 0 round 99px); } to { clip-path: inset(0 0 0 0 round 99px); } }
+.meter { height: 12px; border-radius: 99px; }
+.meter i { border-radius: 99px; }
+.pips i { height: 4px; border-radius: 99px; }
+
+/* Selected chips: a soft sea-glass tint, not a hard inverted pill */
+.chip { font-weight: 560; }
+.chip[aria-checked="true"], .chip.on {
+  background: var(--accent-soft); color: var(--ink); font-weight: 650;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* Tabs: active label picks up the accent */
+.tabbar { border-top-color: var(--line); }
+.tabbar::before { background: var(--accent-soft); }
+.tabbar button { font-weight: 560; }
+.tabbar button[aria-current="page"] { color: var(--ink); font-weight: 680; }
+@media (min-width: 960px) {
+  .rail-links::before { background: var(--accent-soft); box-shadow: none; }
+  .rail-links button { font-weight: 560; }
+  .rail-links button[aria-current="page"] { font-weight: 680; }
+  .side { background: var(--surface); }
+}
+
+/* Buttons: rounder, softer */
+.primary { border-radius: 999px; font-weight: 650; }
+.save { border-radius: 999px; }
+.secondary { border-radius: 999px; font-weight: 600; }
+.fab { font-weight: 650; box-shadow: 0 10px 24px -14px rgba(10, 20, 22, .55); }
+.pay { font-weight: 650; }
+.pay.done { background: var(--accent-soft); color: var(--ink); }
+.pay.done svg { color: var(--accent); }
+
+/* Keypad: rounded keys with a faint resting surface, so it reads as a pad */
+.keypad { gap: 6px; margin: 0; }
+.keypad button { background: var(--sunk); border-radius: 16px; font-weight: 500; font-size: 26px; transition: background .25s, transform .25s var(--spring); }
+.keypad button:active { background: var(--press); }
+.keypad .back { background: none; }
+.keypad button[data-k="."] { background: none; }
+@media (max-height: 740px) { .keypad button { height: 48px; } }
+.sheet-panel { gap: 14px; }
+
+/* Warnings stay calm */
+.callout.warn, .insight-notes .inote.warn { box-shadow: inset 3px 0 0 var(--over), var(--lift); }
+
+/* Fields */
+input:focus, select:focus, textarea:focus { box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft); }
+
+/* ================= small moments ================= */
+/* The toast after logging a spend carries a check that draws itself */
+.toast { padding-left: 16px; }
+.toast.ok span { display: inline-flex; align-items: center; gap: 10px; }
+.toast.ok span::before {
+  content: ""; width: 20px; height: 20px; flex: none; border-radius: 50%;
+  background: var(--accent-on-ink);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='10' fill='black'/%3E%3Cpath d='M6 10.4l2.6 2.6L14.2 7.4' stroke='white' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='10' fill='black'/%3E%3Cpath d='M6 10.4l2.6 2.6L14.2 7.4' stroke='white' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask-mode: luminance; mask-mode: luminance;
+}
+.toast.ok.show span::before { animation: pop-in .5s var(--pop) .05s both; }
+@keyframes pop-in { from { transform: scale(.4); opacity: 0; } }
+
+/* The category and the row you just logged glow softly, then settle */
+.cat.just, .entry.just { animation: wash 2.4s var(--ease) both; }
+@keyframes wash { 0%, 35% { background: var(--accent-soft); } 100% { background: transparent; } }
+.cat.just .bar { position: relative; }
+.cat.just .bar::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 70%, transparent), transparent);
+  transform: translateX(-100%); animation: sheen 1.2s var(--ease) .35s both;
+}
+@keyframes sheen { to { transform: translateX(100%); } }
+
+/* Typing into the keypad: the figure settles in with a gentle lift */
+#fAmount { transition: color .3s; }
+
+/* Pages arrive softly */
+.enter .rv { animation-duration: .7s; }
+@keyframes rise { from { opacity: 0; transform: translate3d(var(--dx, 0px), 10px, 0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .cat.just, .entry.just { animation: none !important; }
+}
+
+/* The busiest day stands out without glaring at night */
+.c-col.is-peak { fill: var(--peak); }
+.c-val.is-peak { fill: var(--ink); }
