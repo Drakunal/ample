@@ -791,3 +791,6 @@ body.scrolled .fab { transform: translateY(160%) scale(.9); opacity: 0; pointer-
 .list.days .day-sub { display: flex; justify-content: space-between; padding: 10px 16px 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); background: var(--sunk); border-top: 0; }
 .list.days .day-sub .num { color: var(--ink-2); }
 .list.days .entry { min-height: 52px; padding-top: 10px; padding-bottom: 10px; }
+
+/* Plan: a short line under each section title */
+.sec-note { font-size: 13px; color: var(--muted); margin: -6px 2px 12px; line-height: 1.4; }

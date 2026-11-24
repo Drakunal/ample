@@ -71,7 +71,7 @@
     };
   };
   const defaults = () => {
-    const it = (name, group, planned, fixed) => ({ id: uid(), name, group, planned, fixed });
+    const it = (name, group, planned, fixed) => ({ id: uid(), name, group, planned, fixed, from: thisMonth(), until: null, hist: [{ from: thisMonth(), amount: planned }] });
     return {
       version: 2,
       created: thisMonth(),
@@ -121,7 +121,11 @@
     if (!s.incomes.length) s.incomes = [{ from: s.created, amount: 0 }];
     s.items = s.items.filter(i => i && typeof i === 'object').map(i => ({
       id: String(i.id || uid()), name: String(i.name || 'Untitled'), group: i.group === 'wants' ? 'wants' : 'needs',
-      planned: clampN(i.planned, 0, 1e10, 0), fixed: !!i.fixed }));
+      planned: clampN(i.planned, 0, 1e10, 0), fixed: !!i.fixed,
+      from: isMonth(i.from) ? i.from : s.created, until: isMonth(i.until) ? i.until : null,
+      hist: (Array.isArray(i.hist) ? i.hist : []).filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, amount: clampN(h.amount, 0, 1e10, 0) })) }));
+    // Lines saved before amounts had a history start with their current amount.
+    s.items.forEach(i => { if (!i.hist.length) i.hist = [{ from: i.from, amount: i.planned }]; i.hist.sort((a, b) => a.from.localeCompare(b.from)); });
     s.entries = s.entries.filter(e => e && isDay(e.date) && numOr(e.amount, 0) > 0).map(e => {
       const o = { id: String(e.id || uid()), itemId: String(e.itemId || 'other'), amount: Math.min(e.amount, 1e10), note: String(e.note || ''), date: e.date, at: numOr(e.at, 0) };
       if (e.via === 'pay') o.via = 'pay';
@@ -205,7 +209,22 @@
     for (const r of sorted) if (r.from <= k) amt = r.amount;
     return amt;
   };
-  const plannedTotal = () => sum(S.items, i => i.planned);
+  // Budget lines change from a month on: past months keep the amounts they had.
+  const activeIn = (it, k) => (!it.from || it.from <= k) && (!it.until || k <= it.until);
+  const plannedFor = (it, k) => {
+    const h = it.hist && it.hist.length ? it.hist : [{ from: it.from || '0000-00', amount: it.planned }];
+    let amt = h[0].amount;
+    for (const r of h) if (r.from <= k) amt = r.amount;
+    return amt;
+  };
+  const itemsFor = k => S.items.filter(it => activeIn(it, k)).map(it => Object.assign({}, it, { planned: plannedFor(it, k) }));
+  function setPlanned(it, amount) {
+    const m = thisMonth();
+    it.hist = (it.hist || []).filter(h => h.from < m);
+    it.hist.push({ from: m, amount });
+    it.planned = amount;
+  }
+  const plannedTotal = () => sum(itemsFor(thisMonth()), i => i.planned);
   const itemOf = id => S.items.find(i => i.id === id);
   const itemName = id => (itemOf(id) || {}).name || 'Other';
   const firstMonth = () => [S.created, ...S.entries.map(e => e.date.slice(0, 7))].sort()[0];
@@ -215,11 +234,12 @@
     const es = S.entries.filter(e => e.date.slice(0, 7) === month);
     const by = {};
     let other = 0;
-    for (const e of es) { if (itemOf(e.itemId)) by[e.itemId] = (by[e.itemId] || 0) + e.amount; else other += e.amount; }
+    const items = itemsFor(month), active = new Set(items.map(i => i.id));
+    for (const e of es) { if (active.has(e.itemId)) by[e.itemId] = (by[e.itemId] || 0) + e.amount; else other += e.amount; }
     const spent = sum(es, e => e.amount);
     let planned = 0, committed = other, left = 0, varLeft = 0, overBy = 0;
     const groups = { needs: 0, wants: 0 };
-    for (const it of S.items) {
+    for (const it of items) {
       const s = by[it.id] || 0;
       planned += it.planned;
       committed += Math.max(s, it.planned);
@@ -233,7 +253,7 @@
     const closed = month < thisMonth();
     if (closed) { committed = spent; left = 0; varLeft = 0; }
     const income = incomeFor(month);
-    return { es, by, other, spent, planned, committed, left, varLeft, overBy, groups, income, closed, onTrack: income - committed };
+    return { es, by, other, spent, planned, committed, left, varLeft, overBy, groups, income, closed, items, onTrack: income - committed };
   }
 
   const goalOf = id => S.goals.find(g => g.id === id);
@@ -381,7 +401,7 @@
     }
 
     // Bills
-    const bills = S.items.filter(x => x.fixed && (x.planned > 0 || (st.by[x.id] || 0) > 0));
+    const bills = st.items.filter(x => x.fixed && (x.planned > 0 || (st.by[x.id] || 0) > 0));
     const paidCount = bills.filter(b => (st.by[b.id] || 0) >= b.planned).length;
     const due = sum(bills, b => Math.max(b.planned - (st.by[b.id] || 0), 0));
     const billRows = bills.map(b => {
@@ -406,8 +426,7 @@
         <span class="meta">${inrX(s)} of ${inr(c.planned)}</span>
       </button>`;
     }).join('');
-    const everyday = S.items.filter(x => !x.fixed && x.group === 'needs');
-    const wants = S.items.filter(x => !x.fixed && x.group === 'wants');
+    const variable = [...st.items.filter(x => !x.fixed && x.group === 'needs'), ...st.items.filter(x => !x.fixed && x.group === 'wants')];
     const leftOf = list => sum(list, c => Math.max(c.planned - (st.by[c.id] || 0), 0));
 
     const sec = (title, aside, body, extra = '') => body ? `<section class="section rv" style="--i:${i++}">
@@ -447,9 +466,8 @@
       <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1><p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : 'Past month, still editable'}</p></div>${stepper()}</header>
       ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your take-home and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
-      ${sec('Bills', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
-      ${sec('Everyday', `${inr(leftOf(everyday))} left`, catRows(everyday))}
-      ${sec('Wants', `${inr(leftOf(wants))} left`, catRows(wants))}
+      ${sec('Fixed costs', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
+      ${sec('Variable costs', `${inr(leftOf(variable))} left`, catRows(variable))}
       ${other}${fundBit}`;
   }
 
@@ -673,23 +691,25 @@
   /* ================= PLAN ================= */
   function planTotals() {
     const inc = incomeFor(thisMonth());
-    const n = sum(S.items.filter(i => i.group === 'needs'), i => i.planned);
-    const w = sum(S.items.filter(i => i.group === 'wants'), i => i.planned);
+    const cur = itemsFor(thisMonth());
+    const n = sum(cur.filter(i => i.fixed), i => i.planned);
+    const w = sum(cur.filter(i => !i.fixed), i => i.planned);
     const s = inc - n - w, tot = Math.max(inc, n + w, 1);
     return `<div class="split"><i class="n" style="width:${n / tot * 100}%"></i><i class="w" style="width:${w / tot * 100}%"></i>${s > 0 ? `<i class="s" style="width:${s / tot * 100}%"></i>` : ''}</div>
       <div class="stats">
-        <div><span class="k"><i class="sw-spent"></i>Needs ${pct(n, inc)}%</span><span class="v">${inr(n)}</span></div>
-        <div><span class="k"><i class="sw-plan"></i>Wants ${pct(w, inc)}%</span><span class="v">${inr(w)}</span></div>
+        <div><span class="k"><i class="sw-spent"></i>Fixed ${pct(n, inc)}%</span><span class="v">${inr(n)}</span></div>
+        <div><span class="k"><i class="sw-plan"></i>Variable ${pct(w, inc)}%</span><span class="v">${inr(w)}</span></div>
         <div><span class="k"><i class="sw-save"></i>Save ${pct(s, inc)}%</span><span class="v ${s < 0 ? 'over-t' : ''}">${inr(s)}</span></div>
       </div>`;
   }
 
   function viewPlan() {
     const incomes = [...S.incomes].sort((a, b) => a.from.localeCompare(b.from));
-    const group = (g, title, i) => {
-      const items = S.items.filter(x => x.group === g);
+    const group = (g, title, i, note) => {
+      const items = itemsFor(thisMonth()).filter(x => (g === 'fixed') === !!x.fixed);
       return `<section class="section rv" style="--i:${i}">
         <div class="sec-head"><h2>${title}</h2><span class="num" data-gtotal="${g}">${inr(sum(items, x => x.planned))}</span></div>
+        <p class="sec-note">${note}</p>
         <div class="list">
           ${items.map(it => `<div class="item">
             <input class="iname" type="text" value="${esc(it.name)}" data-item="${it.id}" data-k="name" aria-label="Name">
@@ -700,13 +720,13 @@
                 <button data-act="set-group" data-item="${it.id}" data-g="wants" aria-pressed="${it.group === 'wants'}">Want</button>
               </span>
               <span class="seg" role="group" aria-label="Type">
-                <button data-act="set-fixed" data-item="${it.id}" data-v="1" aria-pressed="${it.fixed}">Bill</button>
-                <button data-act="set-fixed" data-item="${it.id}" data-v="0" aria-pressed="${!it.fixed}">Spending</button>
+                <button data-act="set-fixed" data-item="${it.id}" data-v="1" aria-pressed="${it.fixed}">Fixed</button>
+                <button data-act="set-fixed" data-item="${it.id}" data-v="0" aria-pressed="${!it.fixed}">Variable</button>
               </span>
               <button class="x" data-act="del-item" data-id="${it.id}" aria-label="Remove ${esc(it.name)}">Remove</button>
             </div>
           </div>`).join('')}
-          <button class="add-line" data-act="add-item" data-group="${g}">+ Add to ${title.toLowerCase()}</button>
+          <button class="add-line" data-act="add-item" data-fixed="${g === 'fixed' ? 1 : 0}">+ Add a ${g === 'fixed' ? 'fixed' : 'variable'} cost</button>
         </div>
       </section>`;
     };
@@ -723,8 +743,9 @@
         <button class="link" data-act="add-income">+ Add a salary change</button>
         <div id="planTotals">${planTotals()}</div>
       </section>
-      ${group('needs', 'Needs', 2)}
-      ${group('wants', 'Wants', 3)}
+      ${group('fixed', 'Fixed costs', 2, 'Rent, bills, EMIs, subscriptions. Set the amount once and tap Pay on Home each month.')}
+      ${group('variable', 'Variable costs', 3, 'Groceries, food, shopping. Log these as you spend.')}
+      <p class="muted rv" style="--i:3;font-size:13px;margin:12px 2px 0">Changing an amount, adding or removing a line applies from ${mName(thisMonth())} on. Earlier months keep what they had.</p>
       <section class="section rv" style="--i:4">
         <div class="sec-head"><h2>Backup</h2></div>
         <div class="pane">
@@ -763,9 +784,9 @@
     if (!side || getComputedStyle(side).display === 'none') return;
     const st = stats(thisMonth());
     const recent = [...S.entries].sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 5);
-    const due = S.items.filter(b => b.fixed && b.planned > 0 && (st.by[b.id] || 0) < b.planned);
+    const due = st.items.filter(b => b.fixed && b.planned > 0 && (st.by[b.id] || 0) < b.planned);
     const monthBit = view === 'home'
-      ? (due.length ? `<section><h2>Bills due</h2><dl>${due.map(b => `<dt>${esc(b.name)}</dt><dd>${inr(b.planned - (st.by[b.id] || 0))}</dd>`).join('')}</dl></section>` : '')
+      ? (due.length ? `<section><h2>Fixed costs due</h2><dl>${due.map(b => `<dt>${esc(b.name)}</dt><dd>${inr(b.planned - (st.by[b.id] || 0))}</dd>`).join('')}</dl></section>` : '')
       : `<section><h2>This month</h2><span class="v ${st.onTrack < 0 ? 'over-t' : ''}">${num(st.onTrack, 's-save')}</span><p>on track to save</p>
         <dl><dt>Spent</dt><dd>${inr(st.spent)}</dd><dt>Still planned</dt><dd>${inr(st.left)}</dd>${st.overBy ? `<dt>Over budget</dt><dd class="over-t">${inr(st.overBy)}</dd>` : ''}</dl></section>`;
     side.innerHTML = `
@@ -799,7 +820,7 @@
     const isBill = id => { const it = itemOf(id); return !!(it && it.fixed); };
     const flexEs = st.es.filter(e => !isBill(e.itemId));
     const flexSpent = sum(flexEs, e => e.amount);
-    const flexPlan = sum(S.items.filter(x => !x.fixed), x => x.planned);
+    const flexPlan = sum(st.items.filter(x => !x.fixed), x => x.planned);
     const billsSpent = st.spent - flexSpent;
 
     const prevM = addMonths(viewMonth, -1);
@@ -829,8 +850,8 @@
             ${seg('spent', billsSpent)}${seg('flex', flexSpent)}${seg('planned', st.left)}${seg('save', saveAmt)}
           </div>
           <div class="mix-rows">
-            <div><span class="k"><i class="sw-spent"></i>Bills paid</span><b class="num">${inr(billsSpent)}</b><small>${pct(billsSpent, st.income)}%</small></div>
-            <div><span class="k"><i class="sw-flex"></i>Everyday spending</span><b class="num">${inr(flexSpent)}</b><small>${pct(flexSpent, st.income)}%</small></div>
+            <div><span class="k"><i class="sw-spent"></i>Fixed costs</span><b class="num">${inr(billsSpent)}</b><small>${pct(billsSpent, st.income)}%</small></div>
+            <div><span class="k"><i class="sw-flex"></i>Variable spending</span><b class="num">${inr(flexSpent)}</b><small>${pct(flexSpent, st.income)}%</small></div>
             ${st.left > 0 ? `<div><span class="k"><i class="sw-plan"></i>Still planned</span><b class="num">${inr(st.left)}</b><small>${pct(st.left, st.income)}%</small></div>` : ''}
             ${shortfall
               ? `<div><span class="k"><i class="sw-over"></i>Over take-home</span><b class="num over-t">${inr(shortfall)}</b><small>${pct(shortfall, st.income)}%</small></div>`
@@ -860,7 +881,7 @@
       : isNow ? `on pace for ${inr(projected)}` : 'within budget';
     const paceChart = `
       <section class="section rv" style="--i:${i++}">
-        <div class="sec-head"><h2>Everyday pace</h2><span class="aside ${paceOver ? 'over-t' : ''}">${paceAside}</span></div>
+        <div class="sec-head"><h2>Spending pace</h2><span class="aside ${paceOver ? 'over-t' : ''}">${paceAside}</span></div>
         <div class="pane chart-card">
           <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Everyday spending: ${inr(running)} by day ${daysElapsed} of ${totalDays}${flexPlan ? ` against a ${inr(flexPlan)} budget` : ''}">
             ${yTicks.map(t => `<line class="c-grid" x1="${pL}" y1="${t.y.toFixed(1)}" x2="${W - pR}" y2="${t.y.toFixed(1)}"/><text class="c-axis" x="${pL - 6}" y="${(t.y + 3.5).toFixed(1)}" text-anchor="end">${t.lbl}</text>`).join('')}
@@ -874,7 +895,7 @@
             <span><i class="${paceOver ? 'sw-over' : 'sw-save'}"></i>Spent (${inr(running)})</span>
             ${flexPlan > 0 ? `<span><i class="sw-dash"></i>Even pace to ${inr(flexPlan)}</span>` : ''}
           </div>
-          <p class="chart-note">Bills are left out here, since they are planned. ${inr(billsSpent)} of bills paid in ${mName(viewMonth)}.</p>
+          <p class="chart-note">Fixed costs are left out here, since they are set in advance. ${inr(billsSpent)} of them paid in ${mName(viewMonth)}.</p>
         </div>
       </section>`;
 
@@ -889,8 +910,8 @@
     const facts = `
       <div class="facts rv" style="--i:${i++}">
         <div class="fact"><span class="k">Spent per day so far</span><span class="v">${inr(flexSpent / daysElapsed)}</span><span class="d">over ${plural(daysElapsed, 'day')}${isNow ? ` of ${totalDays}` : ''}</span></div>
-        <div class="fact"><span class="k">Everyday spends</span><span class="v">${flexEs.length}</span><span class="d">${flexEs.length ? `${inr(flexSpent / flexEs.length)} each on average` : 'none logged yet'}</span></div>
-        <div class="fact"><span class="k">Biggest everyday spend</span><span class="v">${biggest ? inrX(biggest.amount) : 'None'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'nothing logged yet'}</span></div>
+        <div class="fact"><span class="k">Variable spends</span><span class="v">${flexEs.length}</span><span class="d">${flexEs.length ? `${inr(flexSpent / flexEs.length)} each on average` : 'none logged yet'}</span></div>
+        <div class="fact"><span class="k">Biggest variable spend</span><span class="v">${biggest ? inrX(biggest.amount) : 'None'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'nothing logged yet'}</span></div>
         <div class="fact"><span class="k">Busiest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : 'None'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} across the month` : 'nothing logged yet'}</span></div>
       </div>`;
 
@@ -913,7 +934,7 @@
       ? (dowCounts[selectedDow]
         ? `<b>${dayNames[selectedDow]}</b>: ${inrX(byDow[selectedDow])} across ${plural(dowCounts[selectedDow], 'spend')}, ${inr(byDow[selectedDow] / dowCounts[selectedDow])} each on average.`
         : `<b>${dayNames[selectedDow]}</b>: nothing logged.`)
-      : (peakDow >= 0 ? 'Tap a day to see its total.' : 'Log everyday spends to see weekday patterns.');
+      : (peakDow >= 0 ? 'Tap a day to see its total.' : 'Log variable spends to see weekday patterns.');
     const dowChart = `
       <section class="section rv" style="--i:${i++}">
         <div class="sec-head"><h2>By weekday</h2><span class="aside">${peakDow >= 0 ? `most on ${dayNames[peakDow]}` : ''}</span></div>
@@ -927,7 +948,7 @@
       </section>`;
 
     // Categories: everyday ones plus unplanned, bar = spent against plan (as on Home), top 5 first
-    const cats = S.items.filter(it => !it.fixed).map(it => ({ id: it.id, name: it.name, spent: st.by[it.id] || 0, planned: it.planned })).filter(c => c.spent > 0);
+    const cats = st.items.filter(it => !it.fixed).map(it => ({ id: it.id, name: it.name, spent: st.by[it.id] || 0, planned: it.planned })).filter(c => c.spent > 0);
     if (st.other > 0) cats.push({ id: 'other', name: 'Not in your plan', spent: st.other, planned: 0 });
     cats.sort((a, b) => b.spent - a.spent);
     const shownCats = insAllCats ? cats : cats.slice(0, 5);
@@ -942,7 +963,7 @@
             <span class="meta">${c.planned > 0 ? (over ? `${inrX(c.spent - c.planned)} over the ${inr(c.planned)} plan` : `${pct(c.spent, c.planned)}% of the ${inr(c.planned)} plan`) : c.id === 'other' ? 'spends with no budget line' : 'no monthly amount set'}</span>
           </button>`;
         }).join('')}${cats.length > 5 ? `<button class="add-line" data-act="ins-cats">${insAllCats ? 'Show the top 5' : `Show all ${cats.length}`}</button>` : ''}</div>`
-      : `<div class="list"><div class="empty-state"><strong>No everyday spends yet</strong>Log spends in ${mName(viewMonth)} to see where everyday money goes.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
+      : `<div class="list"><div class="empty-state"><strong>No variable spends yet</strong>Log spends in ${mName(viewMonth)} to see where the money goes.<br><button class="primary" data-act="add">Add a spend</button></div></div>`;
 
     // 4. Monthly trend (tap a month to switch to it)
     const nowIdx = mIdx(thisMonth()), vmIdx = mIdx(viewMonth);
@@ -986,11 +1007,11 @@
 
     // Highlights, one line per point; like-for-like days when comparing with last month
     const notes = [];
-    S.items.map(it => ({ it, over: (st.by[it.id] || 0) - it.planned })).filter(x => x.over > 0).sort((a, b) => b.over - a.over).slice(0, 3)
+    st.items.map(it => ({ it, over: (st.by[it.id] || 0) - it.planned })).filter(x => x.over > 0).sort((a, b) => b.over - a.over).slice(0, 3)
       .forEach(x => notes.push({ warn: true, text: `<b>${esc(x.it.name)}</b> is ${inrX(x.over)} over its ${inr(x.it.planned)} plan.` }));
     if (st.other > 0) notes.push({ warn: true, text: `<b>${inrX(st.other)}</b> spent on things that are not in your plan.` });
     if (isNow) {
-      S.items.filter(it => !it.fixed && it.planned > 0 && (st.by[it.id] || 0) < it.planned && (st.by[it.id] || 0) / it.planned >= 0.8).slice(0, 3)
+      st.items.filter(it => !it.fixed && it.planned > 0 && (st.by[it.id] || 0) < it.planned && (st.by[it.id] || 0) / it.planned >= 0.8).slice(0, 3)
         .forEach(it => notes.push({ warn: false, text: `<b>${esc(it.name)}</b> has used ${pct(st.by[it.id], it.planned)}% of its plan, with ${plural(totalDays - daysElapsed + 1, 'day')} left.` }));
     }
     if (prevSt) {
@@ -999,7 +1020,7 @@
       const nowFlex = upTo(viewMonth, cut), prevFlex = upTo(prevM, cut);
       if (prevFlex > 0 && nowFlex > 0) {
         const d = nowFlex - prevFlex, rel = Math.round(Math.abs(d) / prevFlex * 100);
-        if (rel >= 5) notes.push({ warn: d > 0 && rel >= 10, text: `Everyday spending is <b>${inr(Math.abs(d))} ${d > 0 ? 'higher' : 'lower'}</b> than ${isNow ? `the first ${plural(cut, 'day')} of ` : ''}${mName(prevM)}, ${rel}% ${d > 0 ? 'more' : 'less'}.` });
+        if (rel >= 5) notes.push({ warn: d > 0 && rel >= 10, text: `Variable spending is <b>${inr(Math.abs(d))} ${d > 0 ? 'higher' : 'lower'}</b> than ${isNow ? `the first ${plural(cut, 'day')} of ` : ''}${mName(prevM)}, ${rel}% ${d > 0 ? 'more' : 'less'}.` });
       }
     }
     const notesHtml = notes.length ? `<section class="section rv" style="--i:${i++}">
@@ -1015,7 +1036,7 @@
         <div class="ins-col">${paceChart}${dowChart}</div>
       </div>
       <div class="ins-grid">
-        <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Everyday categories</h2><span class="aside">${cats.length ? 'tap to see spends' : ''}</span></div>${topCats}</section>
+        <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Variable costs</h2><span class="aside">${cats.length ? 'tap to see spends' : ''}</span></div>${topCats}</section>
         <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Month by month</h2><span class="aside">spent and saved</span></div>${trendHtml}</section>
       </div>`;
   }
@@ -1063,7 +1084,7 @@
   function chipOrder() {
     const since = daysAgoISO(90), uses = {};
     S.entries.forEach(e => { if (e.date >= since) uses[e.itemId] = (uses[e.itemId] || 0) + 1; });
-    return [...S.items].map((it, idx) => ({ it, idx })).sort((a, b) =>
+    return S.items.filter(it => activeIn(it, thisMonth())).map((it, idx) => ({ it, idx })).sort((a, b) =>
       (a.it.fixed - b.it.fixed) || ((uses[b.it.id] || 0) - (uses[a.it.id] || 0)) || (a.idx - b.idx)).map(x => x.it);
   }
   function renderChips() {
@@ -1250,7 +1271,7 @@
   }
   const refreshPlan = () => {
     const el = $('#planTotals'); if (el) { el.classList.add('static'); el.innerHTML = planTotals(); }
-    ['needs', 'wants'].forEach(g => { const t = document.querySelector(`[data-gtotal="${g}"]`); if (t) t.textContent = inr(sum(S.items.filter(i => i.group === g), i => i.planned)); });
+    ['fixed', 'variable'].forEach(g => { const t = document.querySelector(`[data-gtotal="${g}"]`); if (t) t.textContent = inr(sum(itemsFor(thisMonth()).filter(i => (g === 'fixed') === !!i.fixed), i => i.planned)); });
     renderSide();
   };
 
@@ -1270,7 +1291,7 @@
     'pick-date': t => { sh.date = t.dataset.d === '0' ? todayISO() : daysAgoISO(1); haptic(); renderDate(); },
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
-      const amount = Math.max(it.planned - (stats(viewMonth).by[it.id] || 0), 0); if (!amount) return;
+      const amount = Math.max(plannedFor(it, viewMonth) - (stats(viewMonth).by[it.id] || 0), 0); if (!amount) return;
       const date = defaultDate();
       haptic('MEDIUM'); justPaid = it.id;
       withUndo(`${it.name} paid, ${inr(amount)}`, () => S.entries.push({ id: uid(), itemId: it.id, amount, note: '', date, at: Date.now(), via: 'pay' }));
@@ -1358,19 +1379,23 @@
     'set-group': t => { const it = itemOf(t.dataset.item); if (!it || it.group === t.dataset.g) return; it.group = t.dataset.g; save(); haptic(); render(); },
     'set-fixed': t => { const it = itemOf(t.dataset.item); const v = t.dataset.v === '1'; if (!it || it.fixed === v) return; it.fixed = v; save(); haptic(); render(); },
     'add-item': t => {
-      const it = { id: uid(), name: 'New line', group: t.dataset.group, planned: 0, fixed: false };
+      const it = { id: uid(), name: 'New line', group: 'needs', planned: 0, fixed: t.dataset.fixed === '1', from: thisMonth(), until: null, hist: [{ from: thisMonth(), amount: 0 }] };
       S.items.push(it); save(); render();
       const el = $(`[data-item="${it.id}"][data-k="name"]`); if (el) { el.focus(); el.select(); }
     },
     'del-item': t => {
       const it = itemOf(t.dataset.id); if (!it) return;
-      const n = S.entries.filter(e => e.itemId === it.id).length;
+      const n = S.entries.filter(e => e.itemId === it.id && e.date.slice(0, 7) >= thisMonth()).length;
       if (n && t.dataset.armed !== '1') {
         t.dataset.armed = '1'; t.textContent = `Tap again: ${plural(n, 'spend')} become Unplanned`;
         setTimeout(() => { if (t.isConnected) { t.dataset.armed = ''; t.textContent = 'Remove'; } }, 4000);
         return;
       }
-      withUndo(`${it.name} removed`, () => { S.items = S.items.filter(i => i.id !== it.id); });
+      // Ends the line from this month on; earlier months keep it. A line added this month is simply removed.
+      withUndo(`${it.name} removed from ${mName(thisMonth())} on`, () => {
+        if ((it.from || '') >= thisMonth()) S.items = S.items.filter(i => i.id !== it.id);
+        else it.until = addMonths(thisMonth(), -1);
+      });
     },
     'add-income': () => {
       let from = addMonths(thisMonth(), 1);
@@ -1456,7 +1481,7 @@
     } else if (d.item && d.k) {
       const it = itemOf(d.item); if (!it) return;
       if (d.k === 'name') { it.name = el.value.trim() || 'Untitled'; const a = el.parentElement.querySelector('[data-k="planned"]'); if (a) a.setAttribute('aria-label', `Monthly amount for ${it.name}`); }
-      else if (d.k === 'planned') it.planned = Math.min(Math.max(toNum(el.value), 0), 1e10);
+      else if (d.k === 'planned') setPlanned(it, Math.min(Math.max(toNum(el.value), 0), 1e10));
       save({ soft: true }); refreshPlan();
     }
   });
