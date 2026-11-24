@@ -191,7 +191,8 @@
   let searchQ = '';
   let searchAll = false;
   let selectedDow = -1;
-  let insAllCats = false;   // Insights: show every category instead of the top 5
+  let insAllCats = false;
+  let backTo = null;        // where Android Back returns to after a jump between tabs   // Insights: show every category instead of the top 5
   const open = {};
   let goalId = null;      // null: all goals, 'new': create form, else a goal id
   let newKind = 'house';
@@ -373,8 +374,8 @@
     let callout = '';
     if (isNow) {
       const spendable = st.onTrack < 0 ? Math.max(st.varLeft + st.onTrack, 0) : st.varLeft;
-      callout = `<div class="callout rv" style="--i:${i++}"><span class="k">You can spend about</span><strong>${inr(spendable / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(spendable)}</b> left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
-      if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}. It comes out of what you save.</p></div>`;
+      callout = `<div class="callout rv" style="--i:${i++}"><span class="k">Left to spend per day</span><strong>${inr(spendable / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(spendable)}</b> left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
+      if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p>${st.other >= st.overBy ? `<b>${inr(st.other)}</b> spent outside your plan` : `<b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}`}. It comes out of what you save.</p></div>`;
     } else if (st.overBy > 0) {
       callout = `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> went over budget in ${mName(viewMonth)}${st.other ? `, including ${inr(st.other)} not in your plan` : ''}.</p></div>`;
     }
@@ -456,7 +457,9 @@
   function activityBody() {
     const st = stats(viewMonth);
     const pool = searchAll ? S.entries : st.es;
-    const used = [...new Set(pool.map(e => itemOf(e.itemId) ? e.itemId : 'other'))];
+    const useCount = {};
+    pool.forEach(e => { const k = itemOf(e.itemId) ? e.itemId : 'other'; useCount[k] = (useCount[k] || 0) + 1; });
+    const used = Object.keys(useCount).sort((a, b) => useCount[b] - useCount[a]);
     if (filter !== 'all' && !used.includes(filter)) filter = 'all';
     const q = searchQ.trim().toLowerCase();
     const es = pool.filter(e => {
@@ -483,15 +486,13 @@
       : '';
 
     const allBtn = !searchAll ? '<br><button class="secondary" data-act="toggle-scope" style="margin-top:16px">Search all months</button>' : '';
-    const body = es.length ? Object.keys(days).map(d => `
-      <section class="day rv" style="--i:${i++}">
-        <div class="day-head"><span>${relDay(d)}</span><span class="num">${inrX(sum(days[d], e => e.amount))}</span></div>
-        <div class="list">${days[d].map(e => `<button class="entry" data-act="edit" data-id="${e.id}">
+    const body = es.length ? `<div class="list days rv" style="--i:1">${Object.keys(days).map(d => `
+        <div class="day-sub"><span>${relDay(d)}</span><span class="num">${inrX(sum(days[d], e => e.amount))}</span></div>
+        ${days[d].map(e => `<button class="entry" data-act="edit" data-id="${e.id}">
           <span class="txt"><b>${esc(itemName(e.itemId))}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span>
-          <span class="amt">${inrX(e.amount)}</span></button>`).join('')}</div>
-      </section>`).join('')
+          <span class="amt">${inrX(e.amount)}</span></button>`).join('')}`).join('')}</div>`
       : (q || filter !== 'all'
-        ? `<div class="list"><div class="empty-state"><strong>No matching spends</strong>${q ? `Nothing matched “${esc(searchQ.trim())}”` : 'Nothing in this category'}${filter !== 'all' ? ` in ${esc(filter === 'other' ? 'Other' : itemName(filter))}` : ''}${searchAll ? '' : `, ${mName(viewMonth)}`}.${filter !== 'all' ? '<br><button class="secondary" data-act="filter" data-f="all" style="margin-top:16px">Search all categories</button>' : allBtn}</div></div>`
+        ? `<div class="list"><div class="empty-state"><strong>No matching spends</strong>${q ? `Nothing matched “${esc(searchQ.trim())}”` : 'Nothing in this category'}${filter !== 'all' ? ` in ${esc(filter === 'other' ? 'Other' : itemName(filter))}` : ''}${searchAll ? '' : ` in ${mName(viewMonth)}`}.${filter !== 'all' ? '<br><button class="secondary" data-act="filter" data-f="all" style="margin-top:16px">Search all categories</button>' : allBtn}</div></div>`
         : `<div class="list rv"><div class="empty-state"><strong>Nothing logged yet</strong>Spends you add in ${mName(viewMonth)} show up here. Tap one to edit it.<br><button class="primary" data-act="add">Add a spend</button></div></div>`);
 
     return `${summary}${chips}${body}`;
@@ -499,7 +500,7 @@
   function viewActivity() {
     const searchBar = S.entries.length ? `<div class="search-row rv">
       <div class="search-box">
-        <input type="search" id="actSearch" class="search-input" value="${esc(searchQ)}" placeholder="Search notes, categories, amounts" aria-label="Search spends">
+        <input type="search" id="actSearch" class="search-input" value="${esc(searchQ)}" placeholder="Search spends" aria-label="Search spends">
         <button type="button" class="search-clear" id="actClear" data-act="clear-search" aria-label="Clear search" ${searchQ ? '' : 'hidden'}>×</button>
       </div>
       <button type="button" class="chip scope-chip" role="switch" aria-checked="${searchAll}" data-act="toggle-scope">All months</button>
@@ -551,7 +552,7 @@
     return `
       <section class="fund rv" style="--i:1">
         <span class="eyebrow">Saved for ${esc(g.name)}</span>
-        <span class="big">${num(m.fund, 'g-' + g.id, 'big')}</span>
+        <span class="big">${num(m.fund, 'g-' + g.id)}</span>
         <span class="sub">of ${big(m.need)}${g.loan ? ' cash needed' : ''}, ${pct(m.fund, m.need)}% there</span>
         <div class="meter ${m.fund <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
         <p class="status ${cls}">${status}</p>
@@ -738,10 +739,11 @@
             </div>` : ''}
           <div class="backup-actions">
             ${native ? '<button class="primary" data-act="backup-now">Back up now</button>' : ''}
-            <button class="secondary" data-act="restore-file">Restore from a file</button>
+            <button class="secondary" data-act="restore-file" aria-describedby="restoreHint">Restore from a file</button>
             <button class="secondary" data-act="copy-backup">Copy backup</button>
           </div>
           <input type="file" id="restoreFile" hidden>
+          <p class="muted" id="restoreHint" style="font-size:12.5px;margin-top:8px">${native ? 'In the file picker, open the menu and go to Documents, then Nest.' : ''}</p>
           <details class="paste-restore"><summary class="muted" style="font-size:13px;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
             <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text" style="margin-top:10px"></textarea>
             <button class="secondary" data-act="restore" style="margin-top:8px">Restore</button>
@@ -821,7 +823,7 @@
     const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
     const mix = `
       <section class="section rv" style="--i:${i++}">
-        <div class="sec-head"><h2>Where the money goes</h2><span class="aside">${inr(st.income)} take-home</span></div>
+        <div class="sec-head"><h2>Money split</h2><span class="aside">${inr(st.income)} take-home</span></div>
         <div class="pane chart-card">
           <div class="flow" role="img" aria-label="Bills ${inr(billsSpent)}, everyday ${inr(flexSpent)}, still planned ${inr(st.left)}, ${shortfall ? `over take-home by ${inr(shortfall)}` : `saving ${inr(saveAmt)}`}">
             ${seg('spent', billsSpent)}${seg('flex', flexSpent)}${seg('planned', st.left)}${seg('save', saveAmt)}
@@ -858,7 +860,7 @@
       : isNow ? `on pace for ${inr(projected)}` : 'within budget';
     const paceChart = `
       <section class="section rv" style="--i:${i++}">
-        <div class="sec-head"><h2>Everyday spending pace</h2><span class="aside ${paceOver ? 'over-t' : ''}">${paceAside}</span></div>
+        <div class="sec-head"><h2>Everyday pace</h2><span class="aside ${paceOver ? 'over-t' : ''}">${paceAside}</span></div>
         <div class="pane chart-card">
           <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Everyday spending: ${inr(running)} by day ${daysElapsed} of ${totalDays}${flexPlan ? ` against a ${inr(flexPlan)} budget` : ''}">
             ${yTicks.map(t => `<line class="c-grid" x1="${pL}" y1="${t.y.toFixed(1)}" x2="${W - pR}" y2="${t.y.toFixed(1)}"/><text class="c-axis" x="${pL - 6}" y="${(t.y + 3.5).toFixed(1)}" text-anchor="end">${t.lbl}</text>`).join('')}
@@ -886,7 +888,7 @@
     byDow.forEach((v, idx) => { if (v > peakAmt) { peakAmt = v; peakDow = idx; } });
     const facts = `
       <div class="facts rv" style="--i:${i++}">
-        <div class="fact"><span class="k">Everyday, per day</span><span class="v">${inr(flexSpent / daysElapsed)}</span><span class="d">over ${plural(daysElapsed, 'day')}${isNow ? ` of ${totalDays}` : ''}</span></div>
+        <div class="fact"><span class="k">Spent per day so far</span><span class="v">${inr(flexSpent / daysElapsed)}</span><span class="d">over ${plural(daysElapsed, 'day')}${isNow ? ` of ${totalDays}` : ''}</span></div>
         <div class="fact"><span class="k">Everyday spends</span><span class="v">${flexEs.length}</span><span class="d">${flexEs.length ? `${inr(flexSpent / flexEs.length)} each on average` : 'none logged yet'}</span></div>
         <div class="fact"><span class="k">Biggest everyday spend</span><span class="v">${biggest ? inrX(biggest.amount) : 'None'}</span><span class="d">${biggest ? `${esc(itemName(biggest.itemId))}, ${shortDate(biggest.date)}` : 'nothing logged yet'}</span></div>
         <div class="fact"><span class="k">Busiest day</span><span class="v">${peakDow >= 0 ? dayNames[peakDow] : 'None'}</span><span class="d">${peakDow >= 0 ? `${inr(peakAmt)} across the month` : 'nothing logged yet'}</span></div>
@@ -914,7 +916,7 @@
       : (peakDow >= 0 ? 'Tap a day to see its total.' : 'Log everyday spends to see weekday patterns.');
     const dowChart = `
       <section class="section rv" style="--i:${i++}">
-        <div class="sec-head"><h2>Everyday spending by weekday</h2><span class="aside">${peakDow >= 0 ? `most on ${dayNames[peakDow]}` : ''}</span></div>
+        <div class="sec-head"><h2>By weekday</h2><span class="aside">${peakDow >= 0 ? `most on ${dayNames[peakDow]}` : ''}</span></div>
         <div class="pane chart-card">
           <svg class="chart-svg" viewBox="0 0 ${dW} ${dH}" role="img" aria-label="Everyday spending by weekday${peakDow >= 0 ? `, highest on ${dayNames[peakDow]} at ${inr(peakAmt)}` : ''}">
             <line class="c-grid" x1="6" y1="${dTop + dPlotH}" x2="${dW - 6}" y2="${dTop + dPlotH}"/>
@@ -1040,6 +1042,7 @@
     if (view === 'plan') loadBackupStatus();
   }
   function go(v) {
+    backTo = null;
     if (v === view) {
       if (v === 'goals' && goalId) { goalId = null; window.scrollTo(0, 0); render(true, -1); return; }
       window.scrollTo({ top: 0, behavior: 'smooth' }); return;
@@ -1184,7 +1187,7 @@
 
   $('#fDate').addEventListener('change', e => {
     const v = e.target.value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { renderDate(); return; }
     if (v > todayISO()) { sh.date = todayISO(); toast('Spends can only be dated today or earlier'); }
     else sh.date = v;
     renderDate();
@@ -1200,10 +1203,21 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.classList.remove('show'); undoFn = null; }, undo ? 5000 : 2400);
   }
+  const undoStack = [];   // snapshots taken before each undoable action, newest last
   function withUndo(msg, change, afterUndo) {
     const before = JSON.stringify(S);
     change(); save({ force: true }); render();
-    toast(msg, () => { S = JSON.parse(before); if (afterUndo) afterUndo(); save({ force: true }); render(); });
+    lockUntil = Date.now() + 700;   // a second tap must not land on the row that just moved up
+    undoStack.push({ before, afterUndo });
+    if (undoStack.length > 10) undoStack.shift();
+    showUndo(msg);
+  }
+  function showUndo(msg) {
+    toast(msg, () => {
+      const u = undoStack.pop(); if (!u) return;
+      S = JSON.parse(u.before); if (u.afterUndo) u.afterUndo(); save({ force: true }); render();
+      if (undoStack.length) setTimeout(() => showUndo('Undone. Undo again for the step before'), 50);
+    });
   }
 
   /* ================= actions ================= */
@@ -1279,7 +1293,7 @@
     'pick-dow': t => { const d = +t.dataset.dow; selectedDow = selectedDow === d ? -1 : d; haptic(); const y = window.scrollY; render(); window.scrollTo(0, y); const f = document.querySelector(`[data-act="pick-dow"][data-dow="${d}"]`); if (f) f.focus({ preventScroll: true }); },
     'ins-cats': () => { insAllCats = !insAllCats; const y = window.scrollY; render(); window.scrollTo(0, y); },
     'pick-trend': t => { const m = t.dataset.m; if (!isMonth(m) || m === viewMonth) return; const dir = m < viewMonth ? -1 : 1; viewMonth = m; selectedDow = -1; haptic(); render(true, dir); },
-    'insight-filter': t => { filter = t.dataset.f; insAllCats = false; searchQ = ''; searchAll = false; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
+    'insight-filter': t => { backTo = 'insights'; filter = t.dataset.f; insAllCats = false; searchQ = ''; searchAll = false; view = 'activity'; haptic(); window.scrollTo(0, 0); render(true, -1); },
     move: () => {
       const amount = toNum($('#moveAmt').value); if (amount <= 0) { $('#moveAmt').focus(); return; }
       const g = goalOf(moveGoal) || S.goals[0]; if (!g) return;
@@ -1381,7 +1395,7 @@
       restoreFrom(raw);
     },
     reset: t => {
-      if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again to erase all'; setTimeout(() => { t.dataset.armed = ''; t.textContent = 'Start over'; }, 4000); return; }
+      if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again to erase all'; setTimeout(() => { t.dataset.armed = ''; t.textContent = 'Start over'; }, 6000); return; }
       snapshot().finally(() => withUndo('Started over', () => { S = defaults(); goalId = null; }));
     },
     undo: () => { if (undoFn) { const f = undoFn; undoFn = null; f(); $('#toast').classList.remove('show'); haptic(); } },
@@ -1409,6 +1423,7 @@
     }
     // Any typed edit ends the chance to undo the last action, so Undo never wipes it.
     if (undoFn && !el.closest('#sheet')) { undoFn = null; clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
+    if (!el.closest('#sheet')) undoStack.length = 0;
     if ('words' in d) { const h = el.parentElement.querySelector('.words'); const n = toNum(el.value); if (h) h.textContent = n >= 1000 ? `= ₹${lakhWords(n)}` : ''; }
     // An emptied number field is mid-edit: wait for a value instead of saving 0.
     if (el.type === 'number' && el.value === '' && (d.g || d.item || 'income' in d || d.move)) return;
@@ -1451,6 +1466,7 @@
     const ae = document.activeElement;
     if (!sheet.classList.contains('open')) {
       if (e.key === 'Escape' && ae && ae.id === 'actSearch' && searchQ) { e.preventDefault(); actions['clear-search'](); return; }
+      if (e.key === 'Enter' && ae && ae.id === 'actSearch') { e.preventDefault(); ae.blur(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && ae && ae.classList && ae.classList.contains('c-hit') && ae.dataset.act) {
         e.preventDefault(); const fn = actions[ae.dataset.act]; if (fn) fn(ae, e);
       }
@@ -1481,13 +1497,14 @@
     App.addListener('backButton', () => {
       if (sheet.classList.contains('open')) closeSheet();
       else if (view === 'goals' && goalId) { goalId = null; render(true, -1); }
+      else if (backTo && view === 'activity') go(backTo);
       else if (view !== 'home') go('home');
       else App.exitApp();
     });
     App.addListener('appUrlOpen', e => handleLink(e && e.url));
     App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
     App.addListener('resume', () => { if (!sheet.classList.contains('open')) render(); if (!nativeReady) reconcile(); else autoBackup(); });
-    App.addListener('pause', () => mirror());
+    App.addListener('pause', () => { lastFlush = Date.now(); mirror(); });
   }
 
   let wide = matchMedia('(min-width: 960px)').matches;
@@ -1507,7 +1524,15 @@
     r.readAsText(e.target.files[0]);
   });
 
-  document.addEventListener('visibilitychange', () => { if (document.hidden) mirror(); });
+  let lastFlush = 0;
+  document.addEventListener('visibilitychange', () => { if (document.hidden && Date.now() - lastFlush > 1500) mirror(); });
+  // The page shrinks when the on-screen keyboard opens; give that space to the content.
+  let fullH = window.innerHeight, fullW = window.innerWidth;
+  window.addEventListener('resize', () => {
+    if (window.innerWidth !== fullW) { fullW = window.innerWidth; fullH = window.innerHeight; }
+    fullH = Math.max(fullH, window.innerHeight);
+    document.body.classList.toggle('kb', window.innerHeight < fullH - 150);
+  });
 
   // Shrink the Add spend button while scrolling down, bring it back on the way up.
   let lastY = 0;
