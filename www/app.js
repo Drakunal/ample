@@ -1516,6 +1516,7 @@
     if (!sheet.classList.contains('open')) {
       if (e.key === 'Escape' && ae && ae.id === 'actSearch' && searchQ) { e.preventDefault(); actions['clear-search'](); return; }
       if (e.key === 'Enter' && ae && ae.id === 'actSearch') { e.preventDefault(); ae.blur(); return; }
+      if (e.key === 'Enter' && ae && ae.classList && ae.classList.contains('iamt')) { e.preventDefault(); ae.blur(); return; }
       if ((e.key === 'Enter' || e.key === ' ') && ae && ae.classList && ae.classList.contains('c-hit') && ae.dataset.act) {
         e.preventDefault(); const fn = actions[ae.dataset.act]; if (fn) fn(ae, e);
       }

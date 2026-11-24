@@ -959,3 +959,8 @@ input:focus, select:focus, textarea:focus { box-shadow: inset 0 0 0 1.5px var(--
 .item .iamt { text-align: right; }
 /* Home: room above Fixed costs so the Add button does not sit on the first Pay at rest */
 body[data-view="home"] .callout + .section { margin-top: 44px; }
+
+/* Typing a note: item and date are already chosen (the Save label names them), so give their room to Save */
+.sheet-panel:has(#fNote:focus) #fItems,
+.sheet-panel:has(#fNote:focus) .when .chips { display: none; }
+.sheet-panel:has(#fNote:focus) .amount { padding-top: 0; }
