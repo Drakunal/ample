@@ -794,3 +794,6 @@ body.scrolled .fab { transform: translateY(160%) scale(.9); opacity: 0; pointer-
 
 /* Plan: a short line under each section title */
 .sec-note { font-size: 13px; color: var(--muted); margin: -6px 2px 12px; line-height: 1.4; }
+.item .opts { flex-wrap: nowrap; }
+.item .move { border: 0; background: none; color: var(--accent); font-size: 12.5px; font-weight: 600; min-height: 36px; padding: 0 6px; white-space: nowrap; }
+.item .move:active { opacity: .6; }

@@ -719,10 +719,7 @@
                 <button data-act="set-group" data-item="${it.id}" data-g="needs" aria-pressed="${it.group === 'needs'}">Need</button>
                 <button data-act="set-group" data-item="${it.id}" data-g="wants" aria-pressed="${it.group === 'wants'}">Want</button>
               </span>
-              <span class="seg" role="group" aria-label="Type">
-                <button data-act="set-fixed" data-item="${it.id}" data-v="1" aria-pressed="${it.fixed}">Fixed</button>
-                <button data-act="set-fixed" data-item="${it.id}" data-v="0" aria-pressed="${!it.fixed}">Variable</button>
-              </span>
+              <button class="move" data-act="set-fixed" data-item="${it.id}" data-v="${it.fixed ? 0 : 1}" aria-label="Move ${esc(it.name)} to ${it.fixed ? 'variable' : 'fixed'} costs">To ${it.fixed ? 'variable' : 'fixed'}</button>
               <button class="x" data-act="del-item" data-id="${it.id}" aria-label="Remove ${esc(it.name)}">Remove</button>
             </div>
           </div>`).join('')}
