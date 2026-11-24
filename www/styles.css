@@ -950,3 +950,12 @@ input:focus, select:focus, textarea:focus { box-shadow: inset 0 0 0 1.5px var(--
 /* The busiest day stands out without glaring at night */
 .c-col.is-peak { fill: var(--peak); }
 .c-val.is-peak { fill: var(--ink); }
+
+/* ================= round 3 on-phone fixes ================= */
+/* Money split: variable spending is a soft teal-grey, clearly apart from fixed costs */
+.flow .flex, .sw-flex { background: color-mix(in srgb, var(--accent) 38%, var(--track)); }
+/* Plan: moving a line is a quiet text action, not a row of accent links */
+.item .move { color: var(--muted); font-weight: 560; }
+.item .iamt { text-align: right; }
+/* Home: room above Fixed costs so the Add button does not sit on the first Pay at rest */
+body[data-view="home"] .callout + .section { margin-top: 44px; }

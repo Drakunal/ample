@@ -36,7 +36,7 @@
   const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
   const sum = (arr, f = x => x) => arr.reduce((a, x) => a + f(x), 0);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const toNum = v => { const n = parseFloat(String(v).replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
+  const toNum = v => { const n = parseFloat(String(v).replace(/[,₹\s]/g, '')); return Number.isFinite(n) ? n : 0; };
   const plural = (n, w, p = w + 's') => `${n} ${n === 1 ? w : p}`;
   const dur = m => {
     if (m <= 0) return 'no time';
@@ -119,13 +119,20 @@
     s.created = isMonth(s.created) ? s.created : thisMonth();
     s.incomes = s.incomes.filter(r => r && isMonth(r.from)).map(r => ({ from: r.from, amount: clampN(r.amount, 0, 1e10, 0) }));
     if (!s.incomes.length) s.incomes = [{ from: s.created, amount: 0 }];
-    s.items = s.items.filter(i => i && typeof i === 'object').map(i => ({
+    const orig = s.items.filter(i => i && typeof i === 'object');
+    s.items = orig.map(i => ({
       id: String(i.id || uid()), name: String(i.name || 'Untitled'), group: i.group === 'wants' ? 'wants' : 'needs',
       planned: clampN(i.planned, 0, 1e10, 0), fixed: !!i.fixed,
       from: isMonth(i.from) ? i.from : s.created, until: isMonth(i.until) ? i.until : null,
       hist: (Array.isArray(i.hist) ? i.hist : []).filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, amount: clampN(h.amount, 0, 1e10, 0) })) }));
     // Lines saved before amounts had a history start with their current amount.
-    s.items.forEach(i => { if (!i.hist.length) i.hist = [{ from: i.from, amount: i.planned }]; i.hist.sort((a, b) => a.from.localeCompare(b.from)); });
+    s.items.forEach((i, idx) => {
+      if (!i.hist.length) i.hist = [{ from: i.from, amount: i.planned }];
+      i.hist.sort((a, b) => a.from.localeCompare(b.from));
+      const raw = (orig[idx] && Array.isArray(orig[idx].fhist)) ? orig[idx].fhist : [];
+      i.fhist = raw.filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, fixed: !!h.fixed })).sort((a, b) => a.from.localeCompare(b.from));
+      if (!i.fhist.length) i.fhist = [{ from: i.from, fixed: i.fixed }];
+    });
     s.entries = s.entries.filter(e => e && isDay(e.date) && numOr(e.amount, 0) > 0).map(e => {
       const o = { id: String(e.id || uid()), itemId: String(e.itemId || 'other'), amount: Math.min(e.amount, 1e10), note: String(e.note || ''), date: e.date, at: numOr(e.at, 0) };
       if (e.via === 'pay') o.via = 'pay';
@@ -210,14 +217,23 @@
     return amt;
   };
   // Budget lines change from a month on: past months keep the amounts they had.
-  const activeIn = (it, k) => (!it.from || it.from <= k) && (!it.until || k <= it.until);
+  // A line counts from its start month, or from its earliest spend if that came first.
+  const startOf = it => { let f = it.from || '0000-00'; for (const e of S.entries) if (e.itemId === it.id && e.date.slice(0, 7) < f) f = e.date.slice(0, 7); return f; };
+  const activeIn = (it, k) => startOf(it) <= k && (!it.until || k <= it.until);
+  const fixedFor = (it, k) => { const h = it.fhist && it.fhist.length ? it.fhist : [{ from: '0000-00', fixed: it.fixed }]; let f = h[0].fixed; for (const r of h) if (r.from <= k) f = r.fixed; return f; };
+  function setFixed(it, v) {
+    const m = thisMonth();
+    it.fhist = (it.fhist || [{ from: it.from || m, fixed: it.fixed }]).filter(h => h.from < m);
+    it.fhist.push({ from: m, fixed: v });
+    it.fixed = v;
+  }
   const plannedFor = (it, k) => {
     const h = it.hist && it.hist.length ? it.hist : [{ from: it.from || '0000-00', amount: it.planned }];
     let amt = h[0].amount;
     for (const r of h) if (r.from <= k) amt = r.amount;
     return amt;
   };
-  const itemsFor = k => S.items.filter(it => activeIn(it, k)).map(it => Object.assign({}, it, { planned: plannedFor(it, k) }));
+  const itemsFor = k => S.items.filter(it => activeIn(it, k)).map(it => Object.assign({}, it, { planned: plannedFor(it, k), fixed: fixedFor(it, k) }));
   function setPlanned(it, amount) {
     const m = thisMonth();
     it.hist = (it.hist || []).filter(h => h.from < m);
@@ -301,8 +317,8 @@
     const reach = remaining === 0 ? thisMonth() : Number.isFinite(monthsToGo) ? addMonths(thisMonth(), monthsToGo - 1) : null;
     const monthsLeft = mIdx(g.by) - mIdx(thisMonth()) + 1;
     const passed = monthsLeft <= 0;
-    const payMonths = Math.max(monthsLeft - (inThisMonth > 0 ? 1 : 0), 1);
-    const needPerMonth = passed ? remaining : Math.ceil(remaining / payMonths);
+    // Spread what is left plus whatever already went in this month across the months left, this one included.
+    const needPerMonth = passed ? remaining : Math.ceil((remaining + inThisMonth) / Math.max(monthsLeft, 1));
     const slack = Number.isFinite(monthsToGo) ? monthsLeft - monthsToGo : -Infinity;
     const P = g.loan ? Math.max(g.price - down, 0) : 0, r = g.rate / 1200, n = Math.round(g.years * 12);
     const emi = g.loan && n > 0 ? (r > 0 ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n) : 0;
@@ -394,7 +410,7 @@
 
     let callout = '';
     if (isNow) {
-      const spendable = st.onTrack < 0 ? Math.max(st.varLeft + st.onTrack, 0) : st.varLeft;
+      const spendable = Math.max(st.varLeft - st.overBy, 0);
       callout = `<div class="callout rv" style="--i:${i++}"><span class="k">Left to spend per day</span><strong>${inr(spendable / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(spendable)}</b> left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
       if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p>${st.other >= st.overBy ? `<b>${inr(st.other)}</b> spent outside your plan` : `<b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}`}. It comes out of what you save.</p></div>`;
     } else if (st.overBy > 0) {
@@ -420,9 +436,10 @@
       const s = st.by[c.id] || 0, rem = c.planned - s;
       const w = c.planned > 0 ? Math.min(s / c.planned * 100, 100) : (s > 0 ? 100 : 0);
       const cls = rem < 0 ? 'is-over' : (s > 0 && rem === 0 ? 'is-done' : '');
-      return `<button class="cat ${justAdded && justAdded.itemId === c.id ? 'just' : ''}" data-act="add" data-item="${c.id}" aria-label="${esc(c.name)}: ${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} left`} of ${inr(c.planned)}. Tap to add a spend">
+      const word = st.closed ? 'under' : 'left';
+      return `<button class="cat ${justAdded && justAdded.itemId === c.id ? 'just' : ''}" data-act="add" data-item="${c.id}" aria-label="${esc(c.name)}: ${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} ${word}`} of ${inr(c.planned)}. Tap to add a spend">
         <span class="name">${esc(c.name)}</span>
-        <span class="left ${rem < 0 ? 'over-t' : ''}">${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} <small>left</small>`}</span>
+        <span class="left ${rem < 0 ? 'over-t' : ''}">${rem < 0 ? `${inr(-rem)} over` : `${inr(rem)} <small>${word}</small>`}</span>
         <span class="bar ${cls}"><i style="--w:${w}%"></i></span>
         <span class="meta">${inrX(s)} of ${inr(c.planned)}</span>
       </button>`;
@@ -468,7 +485,7 @@
       ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your take-home and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
       ${sec('Fixed costs', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
-      ${sec('Variable costs', `${inr(leftOf(variable))} left`, catRows(variable))}
+      ${sec('Variable costs', `${inr(leftOf(variable))} ${st.closed ? 'under' : 'left'}`, catRows(variable))}
       ${other}${fundBit}`;
   }
 
@@ -572,7 +589,7 @@
       <section class="fund rv" style="--i:1">
         <span class="eyebrow">Saved for ${esc(g.name)}</span>
         <span class="big">${num(m.fund, 'g-' + g.id)}</span>
-        <span class="sub">of ${big(m.need)}${g.loan ? ' cash needed' : ''}, ${pct(m.fund, m.need)}% there</span>
+        <span class="sub">of ${inr(m.need)}${g.loan ? ' cash needed' : ''}, ${pct(m.fund, m.need)}% there</span>
         <div class="meter ${m.fund <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
         <p class="status ${cls}">${status}</p>
       </section>
@@ -714,7 +731,7 @@
         <div class="list">
           ${items.map(it => `<div class="item">
             <input class="iname" type="text" value="${esc(it.name)}" data-item="${it.id}" data-k="name" aria-label="Name">
-            <input class="iamt num" type="number" inputmode="numeric" min="0" value="${it.planned}" data-item="${it.id}" data-k="planned" aria-label="Monthly amount for ${esc(it.name)}" placeholder="0">
+            <input class="iamt num" type="text" inputmode="numeric" value="${inr(it.planned)}" data-item="${it.id}" data-k="planned" aria-label="Monthly amount for ${esc(it.name)}" placeholder="0">
             <div class="opts">
               <span class="seg" role="group" aria-label="Group">
                 <button data-act="set-group" data-item="${it.id}" data-g="needs" aria-pressed="${it.group === 'needs'}">Need</button>
@@ -839,6 +856,7 @@
 
     // 1. Where the take-home goes: the same bar as Home, so it always adds up.
     const inc = Math.max(st.income, 1), scale = Math.max(inc, st.spent + st.left);
+    const base = shortfall ? st.spent + st.left : st.income;   // shares of what was planned and spent when that exceeds take-home
     const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
     const mix = `
       <section class="section rv" style="--i:${i++}">
@@ -848,11 +866,11 @@
             ${seg('spent', billsSpent)}${seg('flex', flexSpent)}${seg('planned', st.left)}${seg('save', saveAmt)}
           </div>
           <div class="mix-rows">
-            <div><span class="k"><i class="sw-spent"></i>Fixed costs</span><b class="num">${inr(billsSpent)}</b><small>${pct(billsSpent, st.income)}%</small></div>
-            <div><span class="k"><i class="sw-flex"></i>Variable spending</span><b class="num">${inr(flexSpent)}</b><small>${pct(flexSpent, st.income)}%</small></div>
-            ${st.left > 0 ? `<div><span class="k"><i class="sw-plan"></i>Still planned</span><b class="num">${inr(st.left)}</b><small>${pct(st.left, st.income)}%</small></div>` : ''}
+            <div><span class="k"><i class="sw-spent"></i>Fixed costs</span><b class="num">${inr(billsSpent)}</b><small>${pct(billsSpent, base)}%</small></div>
+            <div><span class="k"><i class="sw-flex"></i>Variable spending</span><b class="num">${inr(flexSpent)}</b><small>${pct(flexSpent, base)}%</small></div>
+            ${st.left > 0 ? `<div><span class="k"><i class="sw-plan"></i>Still planned</span><b class="num">${inr(st.left)}</b><small>${pct(st.left, base)}%</small></div>` : ''}
             ${shortfall
-              ? `<div><span class="k"><i class="sw-over"></i>Over take-home</span><b class="num over-t">${inr(shortfall)}</b><small>${pct(shortfall, st.income)}%</small></div>`
+              ? `<div><span class="k"><i class="sw-over"></i>Of this, over take-home</span><b class="num over-t">${inr(shortfall)}</b><small></small></div>`
               : `<div><span class="k"><i class="sw-save"></i>${isNow ? 'Saving' : 'Saved'}</span><b class="num">${inr(saveAmt)}</b><small>${savePct}%</small></div>`}
           </div>
         </div>
@@ -1091,7 +1109,7 @@
     const all = [...chipOrder().map(x => chip(x.id, x.name)), chip('other', 'Other')];
     box.innerHTML = `<div class="crow">${all.filter((_, i) => i % 2 === 0).join('')}</div><div class="crow">${all.filter((_, i) => i % 2 === 1).join('')}</div>`;
     const on = box.querySelector('[aria-checked="true"]');
-    if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
   function renderDate() {
     const t = todayISO(), y = daysAgoISO(1);
@@ -1179,7 +1197,9 @@
     // A new spend must be visible: drop a search or filter that would hide it.
     if (!existing && (searchQ || filter !== 'all')) { searchQ = ''; filter = 'all'; }
     render();
-    toast(existing ? 'Spend updated' : `${inrX(amount)} added to ${itemName(itemId)}`, true, () => { S = JSON.parse(before); viewMonth = monthBefore; save({ force: true }); render(); });
+    const lineNow = itemsFor(date.slice(0, 7)).find(x => x.id === itemId);
+    const leftNow = lineNow && lineNow.planned > 0 && !lineNow.fixed ? lineNow.planned - (stats(date.slice(0, 7)).by[itemId] || 0) : null;
+    toast(existing ? 'Spend updated' : `${inrX(amount)} added to ${itemName(itemId)}${leftNow === null ? '' : leftNow >= 0 ? `. ${inr(leftNow)} left` : `. ${inr(-leftNow)} over`}`, true, () => { S = JSON.parse(before); viewMonth = monthBefore; save({ force: true }); render(); });
   });
 
   // Swipe the sheet down to close it
@@ -1212,6 +1232,7 @@
     renderDate();
   });
   sheet.inert = true;
+  $('#fNote').addEventListener('focus', () => setTimeout(() => { const b = $('#fSave'); if (b) b.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 350));
 
   /* ================= toast ================= */
   function toast(msg, ok, undo) {
@@ -1288,7 +1309,7 @@
       if (id) { haptic('MEDIUM'); withUndo('Spend deleted', () => { S.entries = S.entries.filter(e => e.id !== id); }); }
     },
     key: t => pressKey(t.dataset.k),
-    'pick-item': t => { sh.item = t.dataset.id; haptic(); $$('#fItems .chip').forEach(c => c.setAttribute('aria-checked', String(c.dataset.id === sh.item))); renderAmt(false); },
+    'pick-item': t => { sh.item = t.dataset.id; haptic(); t.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); $$('#fItems .chip').forEach(c => c.setAttribute('aria-checked', String(c.dataset.id === sh.item))); renderAmt(false); },
     'pick-date': t => { sh.date = t.dataset.d === '0' ? todayISO() : daysAgoISO(1); haptic(); renderDate(); },
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
@@ -1378,9 +1399,10 @@
     },
     'toggle-m': t => { const w = t.closest('.mwrap'); const o = w.classList.toggle('open'); t.setAttribute('aria-expanded', o); },
     'set-group': t => { const it = itemOf(t.dataset.item); if (!it || it.group === t.dataset.g) return; it.group = t.dataset.g; save(); haptic(); render(); },
-    'set-fixed': t => { const it = itemOf(t.dataset.item); const v = t.dataset.v === '1'; if (!it || it.fixed === v) return; it.fixed = v; save(); haptic(); render(); },
+    'set-fixed': t => { const it = itemOf(t.dataset.item); const v = t.dataset.v === '1'; if (!it || it.fixed === v) return; haptic(); withUndo(`${it.name} is now a ${v ? 'fixed' : 'variable'} cost from ${mName(thisMonth())} on`, () => setFixed(it, v)); },
     'add-item': t => {
-      const it = { id: uid(), name: 'New line', group: 'needs', planned: 0, fixed: t.dataset.fixed === '1', from: thisMonth(), until: null, hist: [{ from: thisMonth(), amount: 0 }] };
+      const fx = t.dataset.fixed === '1';
+      const it = { id: uid(), name: 'New line', group: 'needs', planned: 0, fixed: fx, from: thisMonth(), until: null, hist: [{ from: thisMonth(), amount: 0 }], fhist: [{ from: thisMonth(), fixed: fx }] };
       S.items.push(it); save(); render();
       const el = $(`[data-item="${it.id}"][data-k="name"]`); if (el) { el.focus(); el.select(); }
     },
@@ -1388,7 +1410,8 @@
       const it = itemOf(t.dataset.id); if (!it) return;
       const n = S.entries.filter(e => e.itemId === it.id && e.date.slice(0, 7) >= thisMonth()).length;
       if (n && t.dataset.armed !== '1') {
-        t.dataset.armed = '1'; t.textContent = `Tap again: ${plural(n, 'spend')} become Unplanned`;
+        t.dataset.armed = '1'; t.textContent = 'Confirm';
+        toast(`${plural(n, 'spend')} this month will show as unplanned. Tap Confirm to remove.`);
         setTimeout(() => { if (t.isConnected) { t.dataset.armed = ''; t.textContent = 'Remove'; } }, 4000);
         return;
       }
@@ -1422,7 +1445,7 @@
     },
     reset: t => {
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again to erase all'; setTimeout(() => { t.dataset.armed = ''; t.textContent = 'Start over'; }, 6000); return; }
-      snapshot().finally(() => withUndo('Started over', () => { S = defaults(); goalId = null; }));
+      snapshot().finally(() => withUndo('Started over', () => { S = defaults(); goalId = null; try { localStorage.removeItem(KEY + '.unreadable'); } catch (e) { /* ignore */ } }));
     },
     undo: () => { if (undoFn) { const f = undoFn; undoFn = null; f(); $('#toast').classList.remove('show'); haptic(); } },
   };
@@ -1452,7 +1475,7 @@
     if (!el.closest('#sheet')) undoStack.length = 0;
     if ('words' in d) { const h = el.parentElement.querySelector('.words'); const n = toNum(el.value); if (h) h.textContent = n >= 1000 ? `= ₹${lakhWords(n)}` : ''; }
     // An emptied number field is mid-edit: wait for a value instead of saving 0.
-    if (el.type === 'number' && el.value === '' && (d.g || d.item || 'income' in d || d.move)) return;
+    if ((el.type === 'number' || el.classList.contains('iamt')) && el.value.trim() === '' && (d.g || d.item || 'income' in d || d.move)) return;
     if (d.g && d.gid) {
       const g = goalOf(d.gid); if (!g) return;
       const k = d.g;
@@ -1550,6 +1573,9 @@
     r.readAsText(e.target.files[0]);
   });
 
+  // Plan amounts read as ₹20,000 and turn into plain digits while being edited.
+  document.addEventListener('focusin', e => { const el = e.target; if (el.classList && el.classList.contains('iamt')) { el.value = String(toNum(el.value) || ''); setTimeout(() => el.select(), 0); } });
+  document.addEventListener('focusout', e => { const el = e.target; if (el.classList && el.classList.contains('iamt')) { const it = itemOf(el.dataset.item); el.value = inr(it ? it.planned : toNum(el.value)); } });
   let lastFlush = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden && Date.now() - lastFlush > 1500) mirror(); });
   // The page shrinks when the on-screen keyboard opens; give that space to the content.
@@ -1563,7 +1589,17 @@
   // Swipe left or right anywhere on a page to move between tabs.
   (() => {
     let x0 = null, y0 = 0, t0 = 0;
-    const blocked = el => el.closest('input, textarea, select, #fItems, .filters, .seg, .chart-svg, .flow, .split, .sheet');
+    const blocked = el => el.closest('input, textarea, select, #fItems, .filters, .chips, .seg, .chart-svg, .flow, .split, .sheet') || (view === 'goals' && goalId === 'new');
+    const mainEl = $('#main');
+    let dragging = false;
+    document.addEventListener('touchmove', e => {
+      if (x0 === null) return;
+      const t = e.touches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+      if (!dragging && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.8) dragging = true;
+      if (dragging) { mainEl.style.transition = 'none'; mainEl.style.transform = `translateX(${dx * 0.22}px)`; mainEl.style.opacity = String(1 - Math.min(Math.abs(dx) / 1400, .12)); }
+    }, { passive: true });
+    const settle = () => { if (!dragging) return; dragging = false; mainEl.style.transition = 'transform .28s var(--ease), opacity .28s'; mainEl.style.transform = ''; mainEl.style.opacity = ''; setTimeout(() => { mainEl.style.transition = ''; }, 300); };
+    document.addEventListener('touchcancel', settle, { passive: true });
     document.addEventListener('touchstart', e => {
       x0 = null;
       if (e.touches.length !== 1 || sheet.classList.contains('open')) return;
@@ -1576,6 +1612,7 @@
       if (x0 === null) return;
       const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0, dt = Date.now() - t0;
       x0 = null;
+      settle();
       if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8 || dt > 700) return;
       const order = NAV.map(([k]) => k), idx = order.indexOf(view), next = order[idx + (dx < 0 ? 1 : -1)];
       if (!next) return;
