@@ -1233,6 +1233,9 @@
   });
   sheet.inert = true;
   $('#fNote').addEventListener('focus', () => setTimeout(() => { const b = $('#fSave'); if (b) b.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 350));
+  // Pressing Save while typing a note must not move focus first: that would bring the chips and keypad
+  // back, shift Save down and make the tap miss.
+  $('#fSave').addEventListener('mousedown', e => { if (document.activeElement && document.activeElement.id === 'fNote') e.preventDefault(); });
 
   /* ================= toast ================= */
   function toast(msg, ok, undo) {
