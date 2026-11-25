@@ -1,20 +1,86 @@
-# Nest
+<p align="center">
+  <img src="docs/images/ample-icon.png" width="128" height="128" alt="Ample icon">
+</p>
 
-A monthly budget tracker with a house savings goal. Plain HTML, CSS and JavaScript in `www/`, wrapped as an Android app with Capacitor.
+<h1 align="center">Ample</h1>
+<p align="center"><b>Expense &amp; Goal Tracker</b><br>Track what you spend, plan each month, and save toward the things that matter.</p>
+
+> **Name change in progress.** The app is being renamed from Nest to Ample. The new icon is already in the build, but the app still installs as "Nest" (package `com.drakunal.nest`) until the rename lands.
+
+## What it does
+
+- **Home** shows the current month: what you planned, what you've spent, what's left, and your fixed costs. Tap **Pay** on a fixed cost once it's paid. Before you pay or invest, you can change this month's amount.
+- **Add spend** opens a quick keypad sheet with item chips, Today or Yesterday or any date, and an optional note. You can also open it from the home screen shortcut or the Quick Settings tile.
+- **Activity** lists every spend so you can edit or delete it, with multi-step undo.
+- **Plan** is where your budget lives:
+  - **Income** sources.
+  - **Fixed costs** such as rent, bills, EMIs and subscriptions.
+  - **Variable costs** such as groceries, food and shopping.
+  - **Investments.**
+
+  Changing an amount applies from this month on. Earlier months keep what they had, so your history stays true.
+- **Goals** shows savings targets with a date and a monthly amount. A goal can be linked to investments, and Ample works out when you'll get there from your planned savings and how your investments grow.
+- **Insights and Wealth** show month-by-month history, what your investments are worth, and a projection of where they're heading.
+- **Tours** walk you through the app on first launch, and through Goals the first time you open it.
+- **Swipe** between tabs.
+- **Tide theme**, a calm dark and light palette that follows the phone's setting. It uses Figtree and Newsreader, bundled so they work offline.
+
+## The icon
+
+A ring about two thirds full of water. It stands for money that's enough, with room to spare, and it doubles as a progress ring for goals.
+
+<p align="center"><img src="docs/images/icon-home-screens.png" alt="The Ample icon on a dark wallpaper, a light wallpaper, and with Android themed icons on"></p>
+
+It's an adaptive vector icon with the same colours as the app: background `#15191B`, ring `#F1F1EE`, water `#86CFC2`. A one-colour layer lets it follow the wallpaper when Android's themed icons are on.
+
+How it was chosen, from four directions:
+
+<p align="center"><img src="docs/images/logo-concepts.png" alt="Four logo concepts: Heaped bowl, Tide A, Full ring (chosen) and Serif a"></p>
+
+The design files are in [`design/`](design):
+
+| File | What it is |
+| --- | --- |
+| `design/ample-icon/ample-icon.svg` | Master icon |
+| `design/ample-icon/ample-mark-light.svg` | The ring on its own, for light backgrounds |
+| `design/ample-icon/store/ample-512.png` | 512 px Play Store icon |
+| `design/ample-icon/android/` | Adaptive icon resources, already copied into `android/app/src/main/res` |
+| `design/ample-icon/ample-icon-preview.html` | Preview sheet with mock home screens |
+| `design/ample-logo-concepts.html` | The four original concepts |
 
 ## Get the app
 
-Every push to `main` builds a signed APK in GitHub Actions and publishes it under **Releases**. On your phone, open the latest release, download `nest.apk` and open it.
+Every push to `main` builds a signed APK in GitHub Actions and publishes it under **Releases** as `v1.0.<run number>`. On your phone, open the latest release, download `nest.apk` and open it.
 
-Updates install over the old version and keep your data, because every build is signed with the same key. CI reads it from the `NEST_KEYSTORE_B64` and `NEST_KEYSTORE_PASSWORD` repository secrets; the key itself stays out of git.
+Updates install over the old version and keep your data, because every build is signed with the same key. CI reads the key from the `NEST_KEYSTORE_B64` and `NEST_KEYSTORE_PASSWORD` repository secrets, and the key itself stays out of git.
 
-## Where data lives
+## Where your data lives
 
-Only on the phone, in the app's own storage. Use **Plan > Backup > Copy backup** now and then and keep the text somewhere safe.
+Your data stays only on your phone. Nothing is sent anywhere.
 
-## Work on it
+- The app keeps its data in its own storage and keeps a native copy in sync, so a WebView reset can't wipe it.
+- **Automatic backups** run about twice a day, around 3 am and 3 pm, and again when you open the app after a missed one. They're saved to **Documents/Nest** on the phone. Ample keeps the latest 30, plus the first backup of every month.
+- **Plan > Backup** shows when the last backup ran, lets you copy one, and lets you restore from a file.
+
+## How it's built
+
+Plain HTML, CSS and JavaScript in `www/`, with no framework. Capacitor 8 wraps it as an Android app.
+
+The native side, in `android/`, adds:
+
+- A backup plugin.
+- A WorkManager job for the twice-daily backups.
+- The home screen shortcut and the Quick Settings tile.
 
 ```bash
 npm run serve        # preview at http://localhost:5191
 npx cap sync android # copy www/ into the Android project
 ```
+
+## Before the Play Store
+
+- Rename the app from Nest to Ample: app name, launcher label and package.
+- Turn off `webContentsDebuggingEnabled` in `capacitor.config.json`.
+- Build an AAB instead of an APK.
+- Write a privacy policy and the store listing.
+- Run a closed test.
