@@ -710,7 +710,7 @@
       ? `<div class="list rv" style="--i:1">${cards}<button class="add-line" data-act="new-goal">+ Add a goal</button></div>`
       : `<div class="list rv" style="--i:1"><div class="empty-state"><strong>What are you saving for?</strong>A house, a car, a trip, an emergency fund. Add a goal and Nest shows when you get there.<br><button class="primary" data-act="new-goal">Add a goal</button></div></div>`;
     return `
-      <header class="top rv"><div><h1>Goals</h1><p>${S.goals.length ? `${big(total)} saved across ${plural(S.goals.length, 'goal')}` : 'Save toward the things you want'}</p></div></header>
+      <header class="top rv"><div><h1>Goals</h1><p>${S.goals.length ? `${big(total)} saved across ${plural(S.goals.length, 'goal')}` : 'Save toward the things you want'}. <button class="link inline-link" data-act="tour-goals">How goals work</button></p></div></header>
       ${allocWarnHtml(1)}
       ${body}
       <section class="section rv" style="--i:2"><div class="sec-head"><h2>Savings by month</h2><span class="aside">tap a month</span></div>${monthsHtml()}</section>`;
@@ -1264,6 +1264,7 @@
     if (view === 'activity' && v !== 'activity') { searchQ = ''; searchAll = false; }
     const order = NAV.map(([k]) => k), dir = Math.sign(order.indexOf(v) - order.indexOf(view));
     view = v; window.scrollTo(0, 0); render(true, dir);
+    if (v === 'goals') maybeGoalsTour();
   }
 
   /* ================= sheet ================= */
@@ -1668,7 +1669,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
@@ -1905,20 +1906,36 @@
     autoBackup();
   }
 
-  /* ================= first-run tour ================= */
-  const TOUR_KEY = 'nest.tourDone';
-  const TOUR = [
-    { title: 'Welcome to Nest', text: 'Plan your month, log spends in seconds, and watch your savings grow toward the things you want. Here is a quick look around.' },
-    { title: 'Start with your plan', text: 'In Plan, add your monthly take-home, then your fixed costs like rent and bills, and your variable costs like groceries and eating out.', target: '[data-nav] [data-view="plan"]' },
-    { title: 'Log a spend in seconds', text: 'Tap Add spend, type the amount and pick what it was for. You can also long-press the Nest icon, or add the Add spend tile to your quick settings.', target: '.fab, .rail-add' },
-    { title: 'See how the month is going', text: 'Home shows what you are on track to save and how much you can still spend each day. Tap Pay when a fixed cost goes out.', target: '.hero' },
-    { title: 'Goals, insights and backups', text: 'Save toward a house, a car or a trip in Goals, and see your patterns in Insights. Swipe left or right to move between tabs. Nest backs itself up to Documents/Nest.', target: '[data-nav] [data-view="goals"]' },
-  ];
-  let tourAt = -1;
+  /* ================= tours ================= */
+  // The app tour runs on first launch; the Goals tour the first time someone opens Goals.
+  const TOURS = {
+    app: {
+      key: 'nest.tourDone', view: 'home', finish: 'Set up my plan',
+      steps: [
+        { title: 'Welcome to Nest', text: 'Plan your month, log spends in seconds, and watch your savings grow toward the things you want. Here is a quick look around.' },
+        { title: 'Start with your plan', text: 'In Plan, add your monthly take-home, then your fixed costs like rent and bills, your variable costs like groceries and eating out, and any investments.', target: '[data-nav] [data-view="plan"]' },
+        { title: 'Log a spend in seconds', text: 'Tap Add spend, type the amount and pick what it was for. You can also long-press the Nest icon, or add the Add spend tile to your quick settings.', target: '.fab, .rail-add' },
+        { title: 'See how the month is going', text: 'Home shows what you are on track to save and how much you can still spend each day. Tap Pay when a fixed cost goes out, and Invest when an investment does.', target: '.hero' },
+        { title: 'Goals, insights and backups', text: 'Save toward a house, a car or a trip in Goals, and see your patterns and wealth in Insights. Swipe left or right to move between tabs. Nest backs itself up to Documents/Nest.', target: '[data-nav] [data-view="goals"]' },
+      ],
+    },
+    goals: {
+      key: 'nest.tourGoalsDone', view: 'goals', finish: 'Got it',
+      steps: [
+        { title: 'Your goals', text: 'A goal is something you are saving up for: a house, a car, a trip, a wedding. Give it a target and a date, and Nest shows when you get there and what it needs each month.', target: '.gcard, .add-line[data-act="new-goal"], .empty-state [data-act="new-goal"]' },
+        { title: 'Fund it from an investment', text: 'If a SIP or FD is meant for this goal, open Plan, Investments, and set Saving for. Its value and monthly amount then count toward the goal by themselves, once, and grow at its expected return.', target: '[data-nav] [data-view="plan"]' },
+        { title: 'Moving savings in', text: 'Near the end of each month, Home offers to move what you saved into a goal. It leaves out money already going into investments. Use a goal\'s Deposits only for money kept elsewhere, like a savings account.' },
+      ],
+    },
+  };
+  let tourAt = -1, tourName = 'app';
+  const curTour = () => TOURS[tourName];
   const visibleEl = sel => [...document.querySelectorAll(sel)].find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; });
-  function startTour() {
+  function startTour(name = 'app') {
+    tourName = name;
+    const T = curTour();
     if (sheet.classList.contains('open')) closeSheet();
-    if (view !== 'home') { view = 'home'; goalId = null; render(true); }
+    if (view !== T.view || (T.view === 'goals' && goalId)) { view = T.view; goalId = null; render(true); }
     window.scrollTo(0, 0);
     document.body.classList.remove('scrolled');
     let el = $('#tour');
@@ -1933,13 +1950,13 @@
     tourAt = 0; showStep();
   }
   function showStep() {
-    const step = TOUR[tourAt], el = $('#tour'), card = el.querySelector('.tour-card'), spot = el.querySelector('.tour-spot');
-    el.querySelector('.tour-step').textContent = `${tourAt + 1} of ${TOUR.length}`;
+    const T = curTour(), step = T.steps[tourAt], el = $('#tour'), card = el.querySelector('.tour-card'), spot = el.querySelector('.tour-spot');
+    el.querySelector('.tour-step').textContent = `${tourAt + 1} of ${T.steps.length}`;
     el.querySelector('#tourTitle').textContent = step.title;
     el.querySelector('.tour-text').textContent = step.text;
-    el.querySelector('.tour-dots').innerHTML = TOUR.map((_, k) => `<i class="${k === tourAt ? 'on' : ''}"></i>`).join('');
-    el.querySelector('[data-act="tour-next"]').textContent = tourAt === TOUR.length - 1 ? 'Set up my plan' : 'Next';
-    el.querySelector('.tour-skip').hidden = tourAt === TOUR.length - 1;
+    el.querySelector('.tour-dots').innerHTML = T.steps.map((_, k) => `<i class="${k === tourAt ? 'on' : ''}"></i>`).join('');
+    el.querySelector('[data-act="tour-next"]').textContent = tourAt === T.steps.length - 1 ? T.finish : 'Next';
+    el.querySelector('.tour-skip').hidden = tourAt === T.steps.length - 1;
     const t = step.target && visibleEl(step.target);
     card.style.top = card.style.bottom = '';
     card.classList.remove('center');
@@ -1954,23 +1971,28 @@
     card.classList.remove('in'); void card.offsetWidth; card.classList.add('in');
     setTimeout(() => { const b = el.querySelector('[data-act="tour-next"]'); if (b) b.focus({ preventScroll: true }); }, 60);
   }
-  function endTour(toPlan) {
+  function endTour(finished) {
     const el = $('#tour'); if (!el) return;
-    try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(curTour().key, '1'); } catch (e) { /* ignore */ }
     document.body.classList.remove('touring');
     $('.app').inert = false; $('.tabbar').inert = false; $('.fab').inert = false;
     el.remove(); tourAt = -1;
-    if (toPlan) go('plan');
+    if (finished && tourName === 'app') go('plan');
   }
-  actions['tour-start'] = () => startTour();
+  const tourSeen = name => { try { return localStorage.getItem(TOURS[name].key) === '1'; } catch (e) { return true; } };
+  actions['tour-start'] = () => startTour('app');
+  actions['tour-goals'] = () => startTour('goals');
   actions['tour-skip'] = () => endTour(false);
-  actions['tour-next'] = () => { haptic(); if (tourAt >= TOUR.length - 1) endTour(true); else { tourAt++; showStep(); } };
+  actions['tour-next'] = () => { haptic(); if (tourAt >= curTour().steps.length - 1) endTour(true); else { tourAt++; showStep(); } };
   window.addEventListener('resize', () => { if (tourAt >= 0) showStep(); });
   document.addEventListener('keydown', e => { if (tourAt >= 0 && e.key === 'Escape') { e.stopPropagation(); endTour(false); } }, true);
-  // First run only: nothing saved yet and the tour not seen on this device.
+  // App tour: first run only, when nothing is saved yet.
   function maybeTour() {
-    let done = false; try { done = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) { /* ignore */ }
-    if (!done && !S.items.length && !S.entries.length && !S.goals.length) setTimeout(startTour, 500);
+    if (!tourSeen('app') && !S.items.length && !S.entries.length && !S.goals.length) setTimeout(() => startTour('app'), 500);
+  }
+  // Goals tour: the first time Goals is opened on this device.
+  function maybeGoalsTour() {
+    if (view === 'goals' && !goalId && tourAt < 0 && !tourSeen('goals')) setTimeout(() => { if (view === 'goals' && !goalId && tourAt < 0) startTour('goals'); }, 450);
   }
 
   render(true);
