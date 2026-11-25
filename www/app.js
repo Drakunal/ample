@@ -62,6 +62,11 @@
     other: { label: 'Something else', price: 200000, months: 12 },
   };
   const kindLabel = k => (KINDS[k] || KINDS.other).label;
+  // Income sources: everything that comes in each month adds up to the month's income.
+  const SRC = {
+    salary: 'In-hand salary', freelance: 'Freelance', consult: 'Consultation', business: 'Business',
+    rent: 'Rental income', interest: 'Interest and dividends', other: 'Other',
+  };
   // Investments: money set aside that is not spending. Rates are only defaults for the projection.
   const INV = {
     emergency: { label: 'Emergency fund', rate: 6 },
@@ -90,6 +95,7 @@
     goals: [],
     invest: [],
     contribs: [],
+    sources: [],
   });
   const base = s => s && Array.isArray(s.items) && Array.isArray(s.entries) && Array.isArray(s.incomes);
   const valid = s => base(s) && ((s.version === 1 && s.fund && Array.isArray(s.fund.moves) && s.goal) || (s.version === 2 && Array.isArray(s.goals)));
@@ -145,6 +151,16 @@
         moves: (Array.isArray(g.moves) ? g.moves : []).filter(m => m && isMonth(m.month) && numOr(m.amount, -1) >= 0)
           .map(m => ({ id: String(m.id || uid()), amount: Math.min(m.amount, 1e12), month: m.month > thisMonth() ? thisMonth() : m.month, date: isDay(m.date) ? m.date : m.month + '-01' })),
       };
+    });
+    if (!Array.isArray(s.sources)) {
+      // Before income sources: one take-home figure over time becomes an In-hand salary source with the same history.
+      const tl = s.incomes.filter(r => r.amount > 0 || s.incomes.length > 1).sort((a, b) => a.from.localeCompare(b.from));
+      s.sources = tl.length ? [{ id: uid(), name: SRC.salary, kind: 'salary', from: tl[0].from, until: null, hist: tl.map(r => ({ from: r.from, amount: r.amount })) }] : [];
+    }
+    s.sources = s.sources.filter(x => x && typeof x === 'object').map(x => {
+      const kind = SRC[x.kind] ? x.kind : 'other', from = isMonth(x.from) ? x.from : s.created;
+      const hist = (Array.isArray(x.hist) ? x.hist : []).filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, amount: clampN(h.amount, 0, 1e10, 0) })).sort((a, b) => a.from.localeCompare(b.from));
+      return { id: String(x.id || uid()), name: String(x.name || SRC[kind]), kind, from, until: isMonth(x.until) ? x.until : null, hist: hist.length ? hist : [{ from, amount: 0 }] };
     });
     s.invest = (Array.isArray(s.invest) ? s.invest : []).filter(v => v && typeof v === 'object').map(v => {
       const kind = INV[v.kind] ? v.kind : 'other', from = isMonth(v.from) ? v.from : s.created;
@@ -220,12 +236,11 @@
   let moveGoal = null;
 
   /* ================= maths ================= */
-  const incomeFor = k => {
-    const sorted = [...S.incomes].sort((a, b) => a.from.localeCompare(b.from));
-    let amt = sorted[0] ? sorted[0].amount : 0;
-    for (const r of sorted) if (r.from <= k) amt = r.amount;
-    return amt;
-  };
+  const srcActive = (x, k) => x.from <= k && (!x.until || k <= x.until);
+  const srcAmount = (x, k) => { let a = x.hist[0] ? x.hist[0].amount : 0; for (const r of x.hist) if (r.from <= k) a = r.amount; return a; };
+  const sourcesFor = k => S.sources.filter(x => srcActive(x, k)).map(x => Object.assign({}, x, { amount: srcAmount(x, k) }));
+  const incomeFor = k => sum(sourcesFor(k), x => x.amount);
+  function setSrcAmount(x, amount) { const m = thisMonth(); x.hist = x.hist.filter(h => h.from < m); x.hist.push({ from: m, amount }); }
   // Budget lines change from a month on: past months keep the amounts they had.
   // A line counts from its start month, or from its earliest spend if that came first.
   const startOf = it => { let f = it.from || '0000-00'; for (const e of S.entries) if (e.itemId === it.id && e.date.slice(0, 7) < f) f = e.date.slice(0, 7); return f; };
@@ -443,8 +458,8 @@
         <span class="eyebrow">${isNow ? 'On track to save' : 'Saved this month'}</span>
         <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${num(st.onTrack, 'h-save')}</span>
         <span class="sub">${st.onTrack < 0
-          ? (st.closed ? `You spent ${inr(-st.onTrack)} more than your take-home` : `Your spends plus what is still planned come to ${inr(-st.onTrack)} more than your take-home`)
-          : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} take-home${isNow ? `, if the rest of ${mName(viewMonth)} goes to plan` : ''}${investing ? `. ${inr(investing)} of it goes into investments.` : ''}`}</span>
+          ? (st.closed ? `You spent ${inr(-st.onTrack)} more than your income` : `Your spends plus what is still planned come to ${inr(-st.onTrack)} more than your income`)
+          : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} income${isNow ? `, if the rest of ${mName(viewMonth)} goes to plan` : ''}${investing ? `. ${inr(investing)} of it goes into investments.` : ''}`}</span>
         ${flow}
         <div class="stats">
           <div><span class="k"><i class="sw-spent"></i>Spent</span><span class="v">${inr(st.spent)}</span></div>
@@ -546,7 +561,7 @@
 
     return `
       <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1><p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : 'Past month, still editable'}</p></div>${stepper()}</header>
-      ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your take-home and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
+      ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your income and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
       ${sec('Fixed costs', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
       ${sec('Investments', invShown.length ? `${invDone} of ${invShown.length} done${invDue ? `, ${inr(invDue)} to go` : ''}` : '', invRows)}
@@ -644,7 +659,7 @@
       facts.push(['Down payment', big(m.down), `${g.downPct}% of ${big(g.price)}`]);
       if (m.fees) facts.push([esc(g.feesLabel), big(m.fees), `${g.feesPct}%, not covered by the loan`]);
       facts.push(['Loan', big(m.loan), `${g.rate}% for ${plural(g.years, 'year')}`]);
-      facts.push(['EMI', m.n > 0 ? `<span class="${emiShare > 40 ? 'over-t' : ''}">${inr(m.emi)}</span>` : 'Set a tenure', m.n > 0 ? `${emiShare}% of take-home` : 'loan tenure is 0 years']);
+      facts.push(['EMI', m.n > 0 ? `<span class="${emiShare > 40 ? 'over-t' : ''}">${inr(m.emi)}</span>` : 'Set a tenure', m.n > 0 ? `${emiShare}% of income` : 'loan tenure is 0 years']);
     } else {
       facts.push(['Target', big(g.price), m.fees ? `plus ${big(m.fees)} for ${esc(g.feesLabel.toLowerCase())}` : 'paid in full, no loan']);
       facts.push(['Saved so far', big(m.fund), `${pct(m.fund, m.need)}% of the way`]);
@@ -840,14 +855,19 @@
     return `
       <header class="top rv"><div><h1>Plan</h1><p>Your monthly budget. Everything here is editable. <button class="link inline-link" data-act="tour-start">Take the tour</button></p></div></header>
       <section class="pane rv" style="--i:1">
-        <h2>Take-home</h2>
-        <p>Add a line when your salary changes. Each amount applies from its month on.</p>
-        ${incomes.map(r => `<div class="inc">
-          <label class="field"><span>From</span><input type="month" value="${r.from}" data-income data-k="from" data-from="${r.from}"></label>
-          <label class="field"><span>Monthly (₹)</span><input type="number" inputmode="numeric" min="0" value="${r.amount}" data-income data-k="amount" data-from="${r.from}"></label>
-          ${S.incomes.length > 1 ? `<button class="x" data-act="del-income" data-from="${r.from}">Remove</button>` : '<span></span>'}
-        </div>`).join('')}
-        <button class="link" data-act="add-income">+ Add a salary change</button>
+        <div class="sec-head" style="padding:0 0 4px"><h2>Income</h2><span class="num" id="incTotal">${inr(incomeFor(thisMonth()))}<small> a month</small></span></div>
+        <p>Everything that comes in each month: salary in hand, freelance, consultation, business and more. Changes apply from ${mName(thisMonth())} on.</p>
+        <div class="src-list">
+          ${sourcesFor(thisMonth()).map(x => `<div class="item src-item">
+            <input class="iname" type="text" value="${esc(x.name)}" data-src="${x.id}" data-k="name" aria-label="Name">
+            <input class="iamt num" type="text" inputmode="numeric" value="${inr(x.amount)}" data-src="${x.id}" data-k="amount" aria-label="Monthly amount for ${esc(x.name)}">
+            <div class="opts">
+              <select class="src-kind" data-src="${x.id}" data-k="kind" aria-label="Type">${Object.entries(SRC).map(([k, l]) => `<option value="${k}" ${x.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+              <button class="x" data-act="del-src" data-id="${x.id}" aria-label="Remove ${esc(x.name)}">Remove</button>
+            </div>
+          </div>`).join('')}
+        </div>
+        <button class="link" data-act="add-src">+ Add income</button>
         <div id="planTotals">${planTotals()}</div>
       </section>
       ${group('fixed', 'Fixed costs', 2, 'Rent, bills, EMIs, subscriptions. Set the amount once and tap Pay on Home each month.')}
@@ -1018,26 +1038,26 @@
     const prevPct = prevSt && prevSt.income > 0 ? pct(prevSt.onTrack, prevSt.income) : null;
     const diff = prevPct === null ? 0 : savePct - prevPct;
     const heroSub = shortfall
-      ? `${inr(shortfall)} more than your take-home in ${mName(viewMonth)}`
+      ? `${inr(shortfall)} more than your income in ${mName(viewMonth)}`
       : prevPct !== null
         ? `${diff === 0 ? 'The same as' : `${plural(Math.abs(diff), 'point')} ${diff > 0 ? 'higher' : 'lower'} than`} ${mName(prevM)} (${prevPct}%). ${inr(saveAmt)} saved.`
-        : `${inr(saveAmt)} of your ${inr(st.income)} take-home`;
+        : `${inr(saveAmt)} of your ${inr(st.income)} income`;
     const hero = `
       <section class="hero rv" style="--i:${i++}">
         <span class="eyebrow">${isNow ? 'Projected savings rate' : 'Savings rate'}</span>
-        <span class="big ${shortfall ? 'neg' : ''}">${st.income > 0 ? `${savePct}%` : 'No take-home set'}</span>
+        <span class="big ${shortfall ? 'neg' : ''}">${st.income > 0 ? `${savePct}%` : 'No income set'}</span>
         <span class="sub">${heroSub}</span>
       </section>`;
 
-    // 1. Where the take-home goes: the same bar as Home, so it always adds up.
+    // 1. Where the income goes: the same bar as Home, so it always adds up.
     const inc = Math.max(st.income, 1), scale = Math.max(inc, st.spent + st.left);
     const base = shortfall ? st.spent + st.left : st.income;   // shares of what was planned and spent when that exceeds take-home
     const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
     const mix = `
       <section class="section rv" style="--i:${i++}">
-        <div class="sec-head"><h2>Money split</h2><span class="aside">${inr(st.income)} take-home</span></div>
+        <div class="sec-head"><h2>Money split</h2><span class="aside">${inr(st.income)} income</span></div>
         <div class="pane chart-card">
-          <div class="flow" role="img" aria-label="Bills ${inr(billsSpent)}, everyday ${inr(flexSpent)}, still planned ${inr(st.left)}, ${shortfall ? `over take-home by ${inr(shortfall)}` : `saving ${inr(saveAmt)}`}">
+          <div class="flow" role="img" aria-label="Bills ${inr(billsSpent)}, everyday ${inr(flexSpent)}, still planned ${inr(st.left)}, ${shortfall ? `over income by ${inr(shortfall)}` : `saving ${inr(saveAmt)}`}">
             ${seg('spent', billsSpent)}${seg('flex', flexSpent)}${seg('planned', st.left)}${seg('save', saveAmt)}
           </div>
           <div class="mix-rows">
@@ -1045,7 +1065,7 @@
             <div><span class="k"><i class="sw-flex"></i>Variable spending</span><b class="num">${inr(flexSpent)}</b><small>${pct(flexSpent, base)}%</small></div>
             ${st.left > 0 ? `<div><span class="k"><i class="sw-plan"></i>Still planned</span><b class="num">${inr(st.left)}</b><small>${pct(st.left, base)}%</small></div>` : ''}
             ${shortfall
-              ? `<div><span class="k"><i class="sw-over"></i>Of this, over take-home</span><b class="num over-t">${inr(shortfall)}</b><small></small></div>`
+              ? `<div><span class="k"><i class="sw-over"></i>Of this, over income</span><b class="num over-t">${inr(shortfall)}</b><small></small></div>`
               : `<div><span class="k"><i class="sw-save"></i>${isNow ? 'Saving' : 'Saved'}</span><b class="num">${inr(saveAmt)}</b><small>${savePct}%</small></div>`}
           </div>
         </div>
@@ -1193,7 +1213,7 @@
           <span><i class="sw-spent"></i>Spent, ${inr(avgSpend)} a month on average</span>
           <span><i class="sw-save"></i>Saved, ${inr(avgSave)} a month on average</span>
         </div>
-        <p class="chart-note"><b>${mName(viewMonth)}</b>: ${inr(st.spent)} spent, ${shortfall ? `${inr(shortfall)} over take-home` : `${inr(saveAmt)} ${isNow ? 'on track to save' : 'saved'}`}.${trendRows.length > 1 ? ' Tap a month to open it.' : ''}</p>
+        <p class="chart-note"><b>${mName(viewMonth)}</b>: ${inr(st.spent)} spent, ${shortfall ? `${inr(shortfall)} over income` : `${inr(saveAmt)} ${isNow ? 'on track to save' : 'saved'}`}.${trendRows.length > 1 ? ' Tap a month to open it.' : ''}</p>
       </div>`;
 
     // Highlights, one line per point; like-for-like days when comparing with last month
@@ -1474,6 +1494,7 @@
   const refreshPlan = () => {
     const el = $('#planTotals'); if (el) { el.classList.add('static'); el.innerHTML = planTotals(); }
     const it = $('#invTotal'); if (it) it.innerHTML = `${inr(investPlanned(thisMonth()))}<small> a month</small>`;
+    const ic = $('#incTotal'); if (ic) ic.innerHTML = `${inr(incomeFor(thisMonth()))}<small> a month</small>`;
     ['fixed', 'variable'].forEach(g => { const t = document.querySelector(`[data-gtotal="${g}"]`); if (t) t.textContent = inr(sum(itemsFor(thisMonth()).filter(i => (g === 'fixed') === !!i.fixed), i => i.planned)); });
     renderSide();
   };
@@ -1533,6 +1554,19 @@
       inp.value = String(+t.dataset.amt || ''); inp.dataset.due = t.dataset.key; inp.dataset.orig = t.dataset.amt;
       inp.setAttribute('aria-label', 'Amount for this month only');
       t.replaceWith(inp); inp.focus(); inp.select();
+    },
+    'add-src': () => {
+      const kind = S.sources.some(x => x.kind === 'salary' && srcActive(x, thisMonth())) ? 'freelance' : 'salary', m = thisMonth();
+      const x = { id: uid(), name: SRC[kind], kind, from: m, until: null, hist: [{ from: m, amount: 0 }] };
+      S.sources.push(x); save(); render();
+      const el = $(`[data-src="${x.id}"][data-k="amount"]`); if (el) { el.focus(); }
+    },
+    'del-src': t => {
+      const x = S.sources.find(y => y.id === t.dataset.id); if (!x) return;
+      withUndo(`${x.name} removed from ${mName(thisMonth())} on`, () => {
+        if (x.from >= thisMonth()) S.sources = S.sources.filter(y => y.id !== x.id);
+        else x.until = addMonths(thisMonth(), -1);
+      });
     },
     'add-inv': () => {
       const kind = S.invest.some(v => v.kind === 'emergency') ? 'mf' : 'emergency', m = thisMonth();
@@ -1669,7 +1703,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
@@ -1691,7 +1725,7 @@
     if ('words' in d) { const h = el.parentElement.querySelector('.words'); const n = toNum(el.value); if (h) h.textContent = n >= 1000 ? `= ₹${lakhWords(n)}` : ''; }
     // An emptied number field is mid-edit: wait for a value instead of saving 0.
     if (el.id === 'projRate') { projRate = +el.value; refreshProj(); return; }
-    if ((el.type === 'number' || el.classList.contains('iamt')) && el.value.trim() === '' && (d.g || d.item || d.inv || 'income' in d || d.move)) return;
+    if ((el.type === 'number' || el.classList.contains('iamt')) && el.value.trim() === '' && (d.g || d.item || d.inv || d.src || 'income' in d || d.move)) return;
     if (d.g && d.gid) {
       const g = goalOf(d.gid); if (!g) return;
       const k = d.g;
@@ -1718,6 +1752,12 @@
       else if (/^\d{4}-\d{2}$/.test(el.value)) { if (el.value > thisMonth()) { toast('Deposits can only be for this month or earlier'); el.value = m.month; return; } m.month = el.value; } else return;
       save({ soft: true }); refreshGoal(g);
       const t = $('#depTotal'); if (t) t.textContent = inr(sum(g.moves, x => x.amount));
+    } else if (d.src && d.k) {
+      const x = S.sources.find(y => y.id === d.src); if (!x) return;
+      if (d.k === 'name') x.name = el.value.trim() || SRC[x.kind];
+      else if (d.k === 'kind') { if (SRC[el.value]) { const wasDefault = x.name === SRC[x.kind]; x.kind = el.value; if (wasDefault) { x.name = SRC[x.kind]; const n = el.closest('.src-item').querySelector('[data-k="name"]'); if (n) n.value = x.name; } } }
+      else if (d.k === 'amount') setSrcAmount(x, Math.min(Math.max(toNum(el.value), 0), 1e10));
+      save({ soft: true }); refreshPlan();
     } else if (d.inv && d.k) {
       const v = S.invest.find(x => x.id === d.inv); if (!v) return;
       if (d.k === 'name') v.name = el.value.trim() || INV[v.kind].label;
@@ -1805,7 +1845,8 @@
   document.addEventListener('focusout', e => {
     const el = e.target;
     if (el.classList && el.classList.contains('iamt')) {
-      if (el.dataset.inv) { const v = S.invest.find(x => x.id === el.dataset.inv); el.value = inr(!v ? toNum(el.value) : el.dataset.k === 'value' ? invValue(v) : invMonthly(v, thisMonth())); }
+      if (el.dataset.src) { const x = S.sources.find(y => y.id === el.dataset.src); el.value = inr(x ? srcAmount(x, thisMonth()) : toNum(el.value)); }
+      else if (el.dataset.inv) { const v = S.invest.find(x => x.id === el.dataset.inv); el.value = inr(!v ? toNum(el.value) : el.dataset.k === 'value' ? invValue(v) : invMonthly(v, thisMonth())); }
       else { const it = itemOf(el.dataset.item); el.value = inr(it ? it.planned : toNum(el.value)); }
     }
     // A this-month amount typed on Home: keep it for this month only. The short delay lets a tap on Pay land first.
@@ -1913,7 +1954,7 @@
       key: 'nest.tourDone', view: 'home', finish: 'Set up my plan',
       steps: [
         { title: 'Welcome to Nest', text: 'Plan your month, log spends in seconds, and watch your savings grow toward the things you want. Here is a quick look around.' },
-        { title: 'Start with your plan', text: 'In Plan, add your monthly take-home, then your fixed costs like rent and bills, your variable costs like groceries and eating out, and any investments.', target: '[data-nav] [data-view="plan"]' },
+        { title: 'Start with your plan', text: 'In Plan, add your monthly income, then your fixed costs like rent and bills, your variable costs like groceries and eating out, and any investments.', target: '[data-nav] [data-view="plan"]' },
         { title: 'Log a spend in seconds', text: 'Tap Add spend, type the amount and pick what it was for. You can also long-press the Nest icon, or add the Add spend tile to your quick settings.', target: '.fab, .rail-add' },
         { title: 'See how the month is going', text: 'Home shows what you are on track to save and how much you can still spend each day. Tap Pay when a fixed cost goes out, and Invest when an investment does.', target: '.hero' },
         { title: 'Goals, insights and backups', text: 'Save toward a house, a car or a trip in Goals, and see your patterns and wealth in Insights. Swipe left or right to move between tabs. Nest backs itself up to Documents/Nest.', target: '[data-nav] [data-view="goals"]' },
