@@ -284,11 +284,14 @@
     for (const it of items) {
       const s = by[it.id] || 0;
       if (it.fixed && settled.has(it.id)) { planned += it.planned; committed += s; groups[it.group] += s; continue; }
+      // A this-month amount typed on Home counts straight away, before Pay is tapped.
+      const ov = it.fixed ? dueOverride[`b:${it.id}:${month}`] : null;
+      const pl = ov != null ? s + ov : it.planned;
       planned += it.planned;
-      committed += Math.max(s, it.planned);
-      left += Math.max(it.planned - s, 0);
-      if (!it.fixed) varLeft += Math.max(it.planned - s, 0);
-      overBy += Math.max(s - it.planned, 0);
+      committed += Math.max(s, pl);
+      left += Math.max(pl - s, 0);
+      if (!it.fixed) varLeft += Math.max(pl - s, 0);
+      overBy += ov != null ? 0 : Math.max(s - it.planned, 0);
       groups[it.group] += s;
     }
     overBy += other;
@@ -449,7 +452,11 @@
     const planIn = shortfall ? Math.max(inc - spentIn, 0) : st.left;
     const invs = invFor(viewMonth);
     // A closed month counts only what actually went in; the current month also counts what is still planned.
-    const investing = Math.min(sum(invs, v => st.closed ? invIn(v.id, viewMonth) : Math.max(v.monthly, invIn(v.id, viewMonth))), saveAmt);
+    const investing = Math.min(sum(invs, v => {
+      if (st.closed) return invIn(v.id, viewMonth);
+      const ov = dueOverride[`i:${v.id}:${viewMonth}`];
+      return ov != null ? invIn(v.id, viewMonth) + ov : Math.max(v.monthly, invIn(v.id, viewMonth));
+    }), saveAmt);
     const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, ${shortfall ? `over by ${inr(shortfall)}` : `saving ${inr(saveAmt)}${investing ? `, of which ${inr(investing)} invested` : ''}`}">
       ${seg('spent', spentIn)}${seg('planned', planIn)}${seg('invest', investing)}${seg('save', saveAmt - investing)}${shortfall ? seg('over', shortfall) : ''}</div>`;
 
@@ -1840,6 +1847,19 @@
     r.readAsText(e.target.files[0]);
   });
 
+  // When the keyboard opens, keep the field and its row label below the status bar.
+  document.addEventListener('focusin', e => {
+    const el = e.target;
+    if (!el.matches || !el.matches('main input, main select, main textarea')) return;
+    setTimeout(() => {
+      if (document.activeElement !== el) return;
+      const row = el.closest('.bill, .item, .field, .pane') || el;
+      let probe = $('#satProbe');
+      if (!probe) { probe = document.createElement('div'); probe.id = 'satProbe'; probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:var(--sat);visibility:hidden;pointer-events:none'; document.body.appendChild(probe); }
+      const top = row.getBoundingClientRect().top, safe = (probe.getBoundingClientRect().height || 24) + 16;
+      if (top < safe) window.scrollBy({ top: top - safe - 8, behavior: 'smooth' });
+    }, 380);
+  });
   // Plan amounts read as ₹20,000 and turn into plain digits while being edited.
   document.addEventListener('focusin', e => { const el = e.target; if (el.classList && el.classList.contains('iamt')) { el.value = String(toNum(el.value) || ''); setTimeout(() => el.select(), 0); } });
   document.addEventListener('focusout', e => {

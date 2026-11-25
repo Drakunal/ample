@@ -1050,3 +1050,13 @@ body.touring .fab { transform: none !important; opacity: 1 !important; }
 .src-item .opts { display: flex; align-items: center; gap: 8px; }
 .src-kind { min-height: 36px; padding: 4px 8px; font-size: 13px; max-width: 200px; }
 #incTotal small { font-size: 12px; color: var(--muted); }
+
+/* Focused fields scroll to just below the status bar, not under it */
+html { scroll-padding-top: calc(var(--sat) + 72px); scroll-padding-bottom: 24px; }
+
+/* Investment card: even fields, Delete on its own line at the right */
+.inv-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; }
+@container (min-width: 600px) { .inv-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.inv-fields .mini-wide { grid-column: auto; }
+.inv-fields select, .inv-fields input { height: 40px; min-height: 40px; box-sizing: border-box; }
+.inv-fields .x { grid-column: 1 / -1; justify-self: end; padding: 2px 0 4px; }
