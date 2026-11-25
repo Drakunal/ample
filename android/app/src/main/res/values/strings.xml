@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Nest</string>
-    <string name="title_activity_main">Nest</string>
+    <string name="app_name">Ample</string>
+    <string name="title_activity_main">Ample</string>
     <string name="package_name">com.drakunal.nest</string>
     <string name="custom_url_scheme">com.drakunal.nest</string>
     <string name="shortcut_add_short">Add spend</string>

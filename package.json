@@ -1,8 +1,8 @@
 {
-  "name": "nest-finance-tracker",
+  "name": "ample-finance-tracker",
   "version": "1.0.0",
   "private": true,
-  "description": "Nest: monthly budget tracker with a house savings goal",
+  "description": "Ample: expense and goal tracker",
   "scripts": {
     "serve": "python3 -m http.server 5191 -d www",
     "sync": "cap sync android"

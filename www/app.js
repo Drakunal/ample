@@ -730,7 +730,7 @@
     }).join('');
     const body = S.goals.length
       ? `<div class="list rv" style="--i:1">${cards}<button class="add-line" data-act="new-goal">+ Add a goal</button></div>`
-      : `<div class="list rv" style="--i:1"><div class="empty-state"><strong>What are you saving for?</strong>A house, a car, a trip, an emergency fund. Add a goal and Nest shows when you get there.<br><button class="primary" data-act="new-goal">Add a goal</button></div></div>`;
+      : `<div class="list rv" style="--i:1"><div class="empty-state"><strong>What are you saving for?</strong>A house, a car, a trip, an emergency fund. Add a goal and Ample shows when you get there.<br><button class="primary" data-act="new-goal">Add a goal</button></div></div>`;
     return `
       <header class="top rv"><div><h1>Goals</h1><p>${S.goals.length ? `${big(total)} saved across ${plural(S.goals.length, 'goal')}` : 'Save toward the things you want'}. <button class="link inline-link" data-act="tour-goals">How goals work</button></p></div></header>
       ${allocWarnHtml(1)}
@@ -885,7 +885,7 @@
         <div class="sec-head"><h2>Backup</h2></div>
         <div class="pane">
           ${native
-            ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Nest backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Nest</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
+            ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Ample backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Ample</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
                <p class="muted" id="backupStatus" style="font-size:14px;margin-bottom:14px">Checking the last backup...</p>`
             : `<p class="muted" style="font-size:14px;margin-bottom:14px">In the phone app, backups happen by themselves twice a day. Here you can copy one or restore from a file.</p>`}
           ${unreadableRaw() ? `<div class="restore-confirm" role="alert"><p><b>Some saved data could not be read.</b> A copy was kept. You can try to load it; anything unusable in it is skipped.</p><div class="backup-actions"><button class="secondary" data-act="restore-unreadable">Try to load it</button></div></div>` : ''}
@@ -899,7 +899,7 @@
             <button class="secondary" data-act="copy-backup">Copy backup</button>
           </div>
           <input type="file" id="restoreFile" hidden>
-          <p class="muted" id="restoreHint" style="font-size:12.5px;margin-top:8px">${native ? 'In the file picker, open the menu and go to Documents, then Nest.' : ''}</p>
+          <p class="muted" id="restoreHint" style="font-size:12.5px;margin-top:8px">${native ? 'In the file picker, open the menu and go to Documents, then Ample. Backups from before the rename are in Documents, then Nest.' : ''}</p>
           <details class="paste-restore"><summary class="muted" style="font-size:13px;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
             <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text" style="margin-top:10px"></textarea>
             <button class="secondary" data-act="restore" style="margin-top:8px">Restore</button>
@@ -1272,7 +1272,7 @@
     try { html = PAGES[view](); }
     catch (err) {
       console.error(err);
-      html = `<div class="list"><div class="empty-state"><strong>This page could not be shown</strong>Your data is safe. ${view === 'goals' ? 'A goal may have a value Nest cannot work with; open it from All goals and check its numbers.' : ''}<br><button class="primary" data-act="nav" data-view="home">Go to Home</button>${view === 'goals' && goalId ? ' <button class="secondary" data-act="goals-home">All goals</button>' : ''}</div></div>`;
+      html = `<div class="list"><div class="empty-state"><strong>This page could not be shown</strong>Your data is safe. ${view === 'goals' ? 'A goal may have a value Ample cannot work with; open it from All goals and check its numbers.' : ''}<br><button class="primary" data-act="nav" data-view="home">Go to Home</button>${view === 'goals' && goalId ? ' <button class="secondary" data-act="goals-home">All goals</button>' : ''}</div></div>`;
     }
     main.innerHTML = html;
     lockUntil = Date.now() + 350;
@@ -1479,15 +1479,15 @@
       if (!el.isConnected) return;
       el.classList.remove('over-t');
       el.innerHTML = r && r.last ? `Last backup: <b>${esc(relDay(isoOf(new Date(r.last))))}, ${new Date(r.last).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</b>` : 'No backup yet. The first one runs at the next 3 pm or 3 am, or tap Back up now.';
-      if (r && r.last && Date.now() - r.last > 36 * 3600e3) { el.classList.add('over-t'); el.innerHTML += '. That is over a day and a half ago: if this keeps happening, set Nest to "No restrictions" in the phone\'s battery settings.'; }
+      if (r && r.last && Date.now() - r.last > 36 * 3600e3) { el.classList.add('over-t'); el.innerHTML += '. That is over a day and a half ago: if this keeps happening, set Ample to "No restrictions" in the phone\'s battery settings.'; }
     }).catch(() => { el.textContent = 'Could not read the backup status.'; });
   }
   // Restores are checked and shown first, and the current data is backed up before it is replaced.
   let pendingRestore = null;
   const unreadableRaw = () => { try { return localStorage.getItem(KEY + '.unreadable'); } catch (e) { return null; } };
   function restoreFrom(raw) {
-    let s; try { s = JSON.parse(raw); } catch (e) { toast('That is not a Nest backup'); return; }
-    if (!valid(s)) { toast('That is not a Nest backup'); return; }
+    let s; try { s = JSON.parse(raw); } catch (e) { toast('That is not a Ample backup'); return; }
+    if (!valid(s)) { toast('That is not a Ample backup'); return; }
     try { s = normalize(migrate(s)); } catch (e) { toast('That backup is damaged'); return; }
     pendingRestore = s;
     if (view !== 'plan') view = 'plan';
@@ -1635,7 +1635,7 @@
       if (!NB) return;
       if (!nativeReady) { toast('Still checking the copy on this phone. Try again in a moment.'); reconcile(); return; }
       t.disabled = true; t.textContent = 'Backing up...';
-      try { const r = await NB.backupNow({ json: JSON.stringify(S), force: false }); haptic('MEDIUM'); toast(r && r.skipped ? 'Already backed up, nothing changed' : 'Saved to Documents/Nest'); loadBackupStatus(); }
+      try { const r = await NB.backupNow({ json: JSON.stringify(S), force: false }); haptic('MEDIUM'); toast(r && r.skipped ? 'Already backed up, nothing changed' : 'Saved to Documents/Ample'); loadBackupStatus(); }
       catch (e) { toast('Backup failed. Try again.'); }
       t.disabled = false; t.textContent = 'Back up now';
     },
@@ -1973,17 +1973,17 @@
     app: {
       key: 'nest.tourDone', view: 'home', finish: 'Set up my plan',
       steps: [
-        { title: 'Welcome to Nest', text: 'Plan your month, log spends in seconds, and watch your savings grow toward the things you want. Here is a quick look around.' },
+        { title: 'Welcome to Ample', text: 'Plan your month, log spends in seconds, and watch your savings grow toward the things you want. Here is a quick look around.' },
         { title: 'Start with your plan', text: 'In Plan, add your monthly income, then your fixed costs like rent and bills, your variable costs like groceries and eating out, and any investments.', target: '[data-nav] [data-view="plan"]' },
-        { title: 'Log a spend in seconds', text: 'Tap Add spend, type the amount and pick what it was for. You can also long-press the Nest icon, or add the Add spend tile to your quick settings.', target: '.fab, .rail-add' },
+        { title: 'Log a spend in seconds', text: 'Tap Add spend, type the amount and pick what it was for. You can also long-press the Ample icon, or add the Add spend tile to your quick settings.', target: '.fab, .rail-add' },
         { title: 'See how the month is going', text: 'Home shows what you are on track to save and how much you can still spend each day. Tap Pay when a fixed cost goes out, and Invest when an investment does.', target: '.hero' },
-        { title: 'Goals, insights and backups', text: 'Save toward a house, a car or a trip in Goals, and see your patterns and wealth in Insights. Swipe left or right to move between tabs. Nest backs itself up to Documents/Nest.', target: '[data-nav] [data-view="goals"]' },
+        { title: 'Goals, insights and backups', text: 'Save toward a house, a car or a trip in Goals, and see your patterns and wealth in Insights. Swipe left or right to move between tabs. Ample backs itself up to Documents/Ample.', target: '[data-nav] [data-view="goals"]' },
       ],
     },
     goals: {
       key: 'nest.tourGoalsDone', view: 'goals', finish: 'Got it',
       steps: [
-        { title: 'Your goals', text: 'A goal is something you are saving up for: a house, a car, a trip, a wedding. Give it a target and a date, and Nest shows when you get there and what it needs each month.', target: '.gcard, .add-line[data-act="new-goal"], .empty-state [data-act="new-goal"]' },
+        { title: 'Your goals', text: 'A goal is something you are saving up for: a house, a car, a trip, a wedding. Give it a target and a date, and Ample shows when you get there and what it needs each month.', target: '.gcard, .add-line[data-act="new-goal"], .empty-state [data-act="new-goal"]' },
         { title: 'Fund it from an investment', text: 'If a SIP or FD is meant for this goal, open Plan, Investments, and set Saving for. Its value and monthly amount then count toward the goal by themselves, once, and grow at its expected return.', target: '[data-nav] [data-view="plan"]' },
         { title: 'Moving savings in', text: 'Near the end of each month, Home offers to move what you saved into a goal. It leaves out money already going into investments. Use a goal\'s Deposits only for money kept elsewhere, like a savings account.' },
       ],

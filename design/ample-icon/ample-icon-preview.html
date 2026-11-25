@@ -44,8 +44,8 @@
   <defs>
     <clipPath id="w"><circle cx="54" cy="54" r="19"/></clipPath>
     <symbol id="ring" viewBox="0 0 108 108">
-      <circle cx="54" cy="54" r="26" fill="none" stroke="var(--ring, #F1F1EE)" stroke-width="5.5"/>
-      <path clip-path="url(#w)" fill="var(--water, #86CFC2)" d="M28 51 q6.5 -6 13 0 t13 0 t13 0 t13 0 t13 0 V80 H28 Z"/>
+      <circle cx="54" cy="54" r="26" fill="none" stroke="var(--ring, #15191B)" stroke-width="5.5"/>
+      <path clip-path="url(#w)" fill="var(--water, #2B7A70)" d="M28 51 q6.5 -6 13 0 t13 0 t13 0 t13 0 t13 0 V80 H28 Z"/>
     </symbol>
   </defs>
 </svg>
@@ -55,13 +55,13 @@
   <p class="lede">The refined icon. The water sits about two thirds up with a calm wave on top, and the ring sits inside Android's safe zone, so no launcher shape cuts it off.</p>
 
   <section class="card top">
-    <svg class="hero" viewBox="0 0 108 108"><rect width="108" height="108" fill="#15191B"/><use href="#ring"/></svg>
+    <svg class="hero" viewBox="0 0 108 108"><rect width="108" height="108" fill="#F1F1EE"/><use href="#ring"/></svg>
     <div>
       <h2>What changed from the concept</h2>
       <dl>
         <dt>Wave</dt><dd>Wider, slightly deeper crests, so it still reads as water at small sizes instead of a flat line.</dd>
         <dt>Ring</dt><dd>A little larger and heavier, so it holds up at 24 px and in the circle mask.</dd>
-        <dt>Colours</dt><dd><span class="sw" style="background:#15191B"></span>#15191B background, <span class="sw" style="background:#F1F1EE"></span>#F1F1EE ring, <span class="sw" style="background:#86CFC2"></span>#86CFC2 water. The same Tide colours the app uses.</dd>
+        <dt>Colours</dt><dd><span class="sw" style="background:#F1F1EE"></span>#F1F1EE background, <span class="sw" style="background:#15191B"></span>#15191B ring, <span class="sw" style="background:#2B7A70"></span>#2B7A70 water. The same Tide colours the app uses.</dd>
         <dt>Themed icons</dt><dd>A one-colour version is included, so it picks up the wallpaper colour when Android's themed icons are on.</dd>
       </dl>
     </div>
@@ -96,7 +96,7 @@
   const labels = ["Phone","Messages","Camera","Maps","Photos","Clock","Music"];
   const ampleIcon = (themed) => themed
     ? `<svg viewBox="0 0 108 108" style="border-radius:50%;--ring:#DDE8C9;--water:#DDE8C9"><rect width="108" height="108" fill="#3E4A35"/><use href="#ring"/></svg>`
-    : `<svg viewBox="0 0 108 108" style="border-radius:50%"><rect width="108" height="108" fill="#15191B"/><use href="#ring"/></svg>`;
+    : `<svg viewBox="0 0 108 108" style="border-radius:50%"><rect width="108" height="108" fill="#F1F1EE"/><use href="#ring"/></svg>`;
   const phone = (cls, title, themed) => {
     const apps = labels.map((l, i) => `<div class="app"><i style="background:${themed ? "#3E4A35" : others[i][0]}"></i>${l}</div>`);
     apps.splice(5, 0, `<div class="app">${ampleIcon(themed)}Ample</div>`);
@@ -106,7 +106,7 @@
     phone("p-dark", "DARK WALLPAPER") + phone("p-light", "LIGHT WALLPAPER") + phone("p-themed", "THEMED ICONS ON", true);
 
   // Play Store icon, rendered from the master at 512 px
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512"><defs><clipPath id="w"><circle cx="54" cy="54" r="19"/></clipPath></defs><rect width="108" height="108" fill="#15191B"/><circle cx="54" cy="54" r="26" fill="none" stroke="#F1F1EE" stroke-width="5.5"/><path clip-path="url(#w)" fill="#86CFC2" d="M28 51 q6.5 -6 13 0 t13 0 t13 0 t13 0 t13 0 V80 H28 Z"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512"><defs><clipPath id="w"><circle cx="54" cy="54" r="19"/></clipPath></defs><rect width="108" height="108" fill="#F1F1EE"/><circle cx="54" cy="54" r="26" fill="none" stroke="#15191B" stroke-width="5.5"/><path clip-path="url(#w)" fill="#2B7A70" d="M28 51 q6.5 -6 13 0 t13 0 t13 0 t13 0 t13 0 V80 H28 Z"/></svg>`;
   const img = new Image();
   img.onload = () => {
     const c = document.createElement("canvas"); c.width = c.height = 512;

@@ -49,18 +49,18 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/nest.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/ample.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: nest-apk
-          path: nest.apk
+          name: ample-apk
+          path: ample.apk
 
       - name: Publish as a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.0.${{ github.run_number }}" nest.apk \
-            --title "Nest 1.0.${{ github.run_number }}" \
-            --notes "Built from ${GITHUB_SHA::7}. Download nest.apk on your phone and open it to install or update." \
+          gh release create "v1.0.${{ github.run_number }}" ample.apk \
+            --title "Ample 1.0.${{ github.run_number }}" \
+            --notes "Built from ${GITHUB_SHA::7}. Download ample.apk on your phone and open it to install or update." \
             --latest

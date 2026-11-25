@@ -7,7 +7,7 @@ import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
-/** Quick Settings tile: swipe down, tap "Add spend", and Nest opens on the add sheet. */
+/** Quick Settings tile: swipe down, tap "Add spend", and Ample opens on the add sheet. */
 public class AddSpendTileService extends TileService {
 
     @Override

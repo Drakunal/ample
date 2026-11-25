@@ -30,7 +30,7 @@ import java.util.Set;
 
 /**
  * Keeps a copy of the app's data in private storage (written by the web layer on every save)
- * and copies it into Documents/Nest as dated backup files.
+ * and copies it into Documents/Ample as dated backup files.
  *
  * Safety rules:
  *  - a copy with spends is never replaced by an empty one unless the app says so (restore, start over);
@@ -39,8 +39,8 @@ import java.util.Set;
  */
 final class BackupStore {
     static final String STATE = "nest-state.json";
-    static final String DIR = "Nest";
-    static final String PREFIX = "Nest-backup-";
+    static final String DIR = "Ample";
+    static final String PREFIX = "Ample-backup-";
     static final int KEEP = 30;
     private static final String PREFS = "nest_backup";
 

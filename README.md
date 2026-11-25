@@ -5,7 +5,7 @@
 <h1 align="center">Ample</h1>
 <p align="center"><b>Expense &amp; Goal Tracker</b><br>Track what you spend, plan each month, and save toward the things that matter.</p>
 
-> **Name change in progress.** The app is being renamed from Nest to Ample. The new icon is already in the build, but the app still installs as "Nest" (package `com.drakunal.nest`) until the rename lands.
+> Ample used to be called Nest. The package id is still `com.drakunal.nest`, so updates install over the old app and keep your data.
 
 ## What it does
 
@@ -29,11 +29,11 @@
 
 A ring about two thirds full of water. It stands for money that's enough, with room to spare, and it doubles as a progress ring for goals.
 
-<p align="center"><img src="docs/images/icon-home-screens.png" alt="The Ample icon on a dark wallpaper, a light wallpaper, and with Android themed icons on"></p>
+<p align="center"><img src="docs/images/icon-home-screens.png" alt="The Ample icon on a dark wallpaper, a teal wallpaper, and with Android themed icons on"></p>
 
-It's an adaptive vector icon with the same colours as the app: background `#15191B`, ring `#F1F1EE`, water `#86CFC2`. A one-colour layer lets it follow the wallpaper when Android's themed icons are on.
+It's an adaptive vector icon in the app's light Tide colours: background `#F1F1EE`, ring `#15191B`, water `#2B7A70`. The ring sits at about 55% of the visible tile, because launchers show only the middle two thirds of an adaptive icon. A one-colour layer lets it follow the wallpaper when Android's themed icons are on.
 
-How it was chosen, from four directions:
+How it was chosen, from four directions (drawn here on the first, dark background; the final icon uses the light Paper background):
 
 <p align="center"><img src="docs/images/logo-concepts.png" alt="Four logo concepts: Heaped bowl, Tide A, Full ring (chosen) and Serif a"></p>
 
@@ -50,7 +50,7 @@ The design files are in [`design/`](design):
 
 ## Get the app
 
-Every push to `main` builds a signed APK in GitHub Actions and publishes it under **Releases** as `v1.0.<run number>`. On your phone, open the latest release, download `nest.apk` and open it.
+Every push to `main` builds a signed APK in GitHub Actions and publishes it under **Releases** as `v1.0.<run number>`. On your phone, open the latest release, download `ample.apk` and open it.
 
 Updates install over the old version and keep your data, because every build is signed with the same key. CI reads the key from the `NEST_KEYSTORE_B64` and `NEST_KEYSTORE_PASSWORD` repository secrets, and the key itself stays out of git.
 
@@ -59,7 +59,7 @@ Updates install over the old version and keep your data, because every build is 
 Your data stays only on your phone. Nothing is sent anywhere.
 
 - The app keeps its data in its own storage and keeps a native copy in sync, so a WebView reset can't wipe it.
-- **Automatic backups** run about twice a day, around 3 am and 3 pm, and again when you open the app after a missed one. They're saved to **Documents/Nest** on the phone. Ample keeps the latest 30, plus the first backup of every month.
+- **Automatic backups** run about twice a day, around 3 am and 3 pm, and again when you open the app after a missed one. They're saved to **Documents/Ample** on the phone. Backups made before the rename stay in Documents/Nest. Ample keeps the latest 30, plus the first backup of every month.
 - **Plan > Backup** shows when the last backup ran, lets you copy one, and lets you restore from a file.
 
 ## How it's built
@@ -79,7 +79,7 @@ npx cap sync android # copy www/ into the Android project
 
 ## Before the Play Store
 
-- Rename the app from Nest to Ample: app name, launcher label and package.
+- Decide whether to move the package id from `com.drakunal.nest` to an Ample one. It can only change before the first Play Store upload, and it would install as a separate app, so data would need a backup and restore.
 - Turn off `webContentsDebuggingEnabled` in `capacitor.config.json`.
 - Build an AAB instead of an APK.
 - Write a privacy policy and the store listing.
