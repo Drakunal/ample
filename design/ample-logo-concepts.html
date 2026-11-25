@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ample logo concepts</title>
+<style>
+  @font-face { font-family: "Newsreader"; src: url("../www/fonts/newsreader-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; }
+  @font-face { font-family: "Figtree"; src: url("../www/fonts/figtree-latin-wght-normal.woff2") format("woff2"); font-weight: 300 900; }
+  :root { --page: #ECECE8; --ink: #15191B; --muted: #5E6664; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 Figtree, system-ui, sans-serif; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 40px 24px 64px; }
+  h1 { font: 600 34px/1.1 Newsreader, Georgia, serif; margin: 0 0 6px; }
+  .lede { color: var(--muted); margin: 0 0 32px; max-width: 60ch; }
+  .concept { background: #fff; border-radius: 20px; padding: 28px; margin-bottom: 20px; display: grid; grid-template-columns: 280px 1fr; gap: 32px; align-items: center; }
+  .concept h2 { font: 600 24px/1.2 Newsreader, Georgia, serif; margin: 0 0 4px; }
+  .concept h2 b { font: 600 13px Figtree, sans-serif; color: var(--muted); letter-spacing: .04em; margin-right: 8px; }
+  .concept p { margin: 0 0 18px; color: var(--muted); }
+  .row { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; }
+  .row figure { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
+  .row figcaption { margin-top: 6px; }
+  svg.icon { display: block; }
+  .squircle { border-radius: 24%; overflow: hidden; }
+  .circle { border-radius: 50%; overflow: hidden; }
+  .dark  { --bg: #15191B; --ac: #86CFC2; --fg: #F1F1EE; }
+  .light { --bg: #F1F1EE; --ac: #2B7A70; --fg: #15191B; }
+  .hero { width: 240px; height: 240px; }
+  .word { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: 16px; background: var(--bg); color: var(--fg); }
+  .word span { font: 600 30px/1 Newsreader, Georgia, serif; letter-spacing: -.01em; }
+  @media (max-width: 720px) { .concept { grid-template-columns: 1fr; } .hero { width: 200px; height: 200px; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <clipPath id="ringClip"><circle cx="54" cy="54" r="18"/></clipPath>
+
+    <!-- 1. Heaped bowl -->
+    <symbol id="c1" viewBox="0 0 108 108">
+      <rect width="108" height="108" fill="var(--bg)"/>
+      <path d="M27 52 H81 A27 27 0 0 1 27 52 Z" fill="var(--ac)"/>
+      <path d="M27 46 Q54 16 81 46 Z" fill="var(--fg)"/>
+    </symbol>
+
+    <!-- 2. Tide A -->
+    <symbol id="c2" viewBox="0 0 108 108">
+      <rect width="108" height="108" fill="var(--bg)"/>
+      <path d="M30 80 L54 28 L78 80" fill="none" stroke="var(--fg)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M44 65 q5 -5.5 10 0 t10 0" fill="none" stroke="var(--ac)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+
+    <!-- 3. Full ring -->
+    <symbol id="c3" viewBox="0 0 108 108">
+      <rect width="108" height="108" fill="var(--bg)"/>
+      <circle cx="54" cy="54" r="25" fill="none" stroke="var(--fg)" stroke-width="5"/>
+      <g clip-path="url(#ringClip)">
+        <path d="M24 50 q6 -5 12 0 t12 0 t12 0 t12 0 t12 0 V80 H24 Z" fill="var(--ac)"/>
+      </g>
+    </symbol>
+
+    <!-- 4. Serif a -->
+    <symbol id="c4" viewBox="0 0 108 108">
+      <rect width="108" height="108" fill="var(--bg)"/>
+      <text x="50" y="73" text-anchor="middle" font-family="Newsreader, Georgia, serif" font-weight="600" font-size="74" fill="var(--fg)">a</text>
+      <circle cx="76" cy="69" r="5.5" fill="var(--ac)"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <h1>Ample: four logo directions</h1>
+  <p class="lede">All four use the app's Tide colours. Each is shown as the Android launcher shape (rounded square and circle), at real icon sizes, and next to the name. Pick one, or mix parts from two.</p>
+
+  <div id="list"></div>
+</div>
+
+<script>
+  const concepts = [
+    ["c1", "Heaped bowl", "A bowl filled past the brim. Says \"enough, with some to spare\" without using a rupee sign or a coin."],
+    ["c2", "Tide A", "The letter A, with a wave for the crossbar. Ties straight to the Tide theme and still reads as a letter at small sizes."],
+    ["c3", "Full ring", "A ring about two thirds full, with a calm wave on top. Works as a progress ring for goals and as a coin."],
+    ["c4", "Serif a", "A lowercase a in Newsreader, the app's heading font, with a teal dot. The quietest option and the most typographic."]
+  ];
+  const use = (id, cls, size) =>
+    `<svg class="icon ${cls}" width="${size}" height="${size}" viewBox="0 0 108 108"><use href="#${id}"/></svg>`;
+  document.getElementById("list").innerHTML = concepts.map(([id, name, text], i) => `
+    <section class="concept">
+      <div class="dark">${use(id, "squircle hero", 240)}</div>
+      <div>
+        <h2><b>0${i + 1}</b>${name}</h2>
+        <p>${text}</p>
+        <div class="row">
+          <figure class="dark">${use(id, "squircle", 96)}<figcaption>Dark</figcaption></figure>
+          <figure class="light">${use(id, "squircle", 96)}<figcaption>Light</figcaption></figure>
+          <figure class="dark">${use(id, "circle", 96)}<figcaption>Circle mask</figcaption></figure>
+          <figure class="dark">${use(id, "squircle", 48)}<figcaption>48 px</figcaption></figure>
+          <figure class="dark">${use(id, "squircle", 24)}<figcaption>24 px</figcaption></figure>
+        </div>
+        <div class="row" style="margin-top:18px">
+          <div class="word dark">${use(id, "squircle", 40)}<span>Ample</span></div>
+          <div class="word light">${use(id, "squircle", 40)}<span>Ample</span></div>
+        </div>
+      </div>
+    </section>`).join("");
+</script>
+</body>
+</html>

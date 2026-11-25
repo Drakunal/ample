@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ample icon</title>
+<style>
+  @font-face { font-family: "Newsreader"; src: url("../../www/fonts/newsreader-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; }
+  @font-face { font-family: "Figtree"; src: url("../../www/fonts/figtree-latin-wght-normal.woff2") format("woff2"); font-weight: 300 900; }
+  :root { --page: #ECECE8; --ink: #15191B; --muted: #5E6664; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 Figtree, system-ui, sans-serif; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 40px 24px 64px; }
+  h1 { font: 600 34px/1.1 Newsreader, Georgia, serif; margin: 0 0 6px; }
+  h2 { font: 600 22px/1.2 Newsreader, Georgia, serif; margin: 0 0 14px; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 62ch; }
+  .card { background: #fff; border-radius: 20px; padding: 28px; margin-bottom: 20px; }
+  .top { display: grid; grid-template-columns: 280px 1fr; gap: 32px; align-items: center; }
+  .hero { width: 280px; height: 280px; border-radius: 24%; display: block; }
+  dl { display: grid; grid-template-columns: 130px 1fr; gap: 8px 16px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+  .sw { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 6px; border: 1px solid #0002; }
+  .phones { display: flex; gap: 20px; flex-wrap: wrap; }
+  .phone { width: 300px; border-radius: 30px; padding: 28px 18px 22px; }
+  .phone .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px 8px; }
+  .app { text-align: center; font-size: 11px; }
+  .app svg, .app i { width: 54px; height: 54px; display: block; margin: 0 auto 6px; }
+  .app i { border-radius: 50%; }
+  .p-dark { background: linear-gradient(160deg, #2E3A3F, #12171A); color: #EEE; }
+  .p-light { background: linear-gradient(160deg, #F4EFE7, #D8E1DE); color: #222; }
+  .p-themed { background: linear-gradient(160deg, #3B4436, #1C211A); color: #E8EEDB; }
+  .phone h3 { font: 600 12px Figtree, sans-serif; margin: 0 0 14px; opacity: .7; letter-spacing: .03em; }
+  .store { display: flex; gap: 16px; align-items: center; }
+  .store img { width: 96px; height: 96px; border-radius: 20px; }
+  .store b { font-size: 18px; display: block; }
+  .store small { color: var(--muted); }
+  .files { font-family: ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.8; margin: 0; padding-left: 18px; }
+  @media (max-width: 720px) { .top { grid-template-columns: 1fr; } .hero { width: 220px; height: 220px; } dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <clipPath id="w"><circle cx="54" cy="54" r="19"/></clipPath>
+    <symbol id="ring" viewBox="0 0 108 108">
+      <circle cx="54" cy="54" r="26" fill="none" stroke="var(--ring, #F1F1EE)" stroke-width="5.5"/>
+      <path clip-path="url(#w)" fill="var(--water, #86CFC2)" d="M28 51 q6.5 -6 13 0 t13 0 t13 0 t13 0 t13 0 V80 H28 Z"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <h1>Ample: Full ring</h1>
+  <p class="lede">The refined icon. The water sits about two thirds up with a calm wave on top, and the ring sits inside Android's safe zone, so no launcher shape cuts it off.</p>
+
+  <section class="card top">
+    <svg class="hero" viewBox="0 0 108 108"><rect width="108" height="108" fill="#15191B"/><use href="#ring"/></svg>
+    <div>
+      <h2>What changed from the concept</h2>
+      <dl>
+        <dt>Wave</dt><dd>Wider, slightly deeper crests, so it still reads as water at small sizes instead of a flat line.</dd>
+        <dt>Ring</dt><dd>A little larger and heavier, so it holds up at 24 px and in the circle mask.</dd>
+        <dt>Colours</dt><dd><span class="sw" style="background:#15191B"></span>#15191B background, <span class="sw" style="background:#F1F1EE"></span>#F1F1EE ring, <span class="sw" style="background:#86CFC2"></span>#86CFC2 water. The same Tide colours the app uses.</dd>
+        <dt>Themed icons</dt><dd>A one-colour version is included, so it picks up the wallpaper colour when Android's themed icons are on.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>On a home screen</h2>
+    <div class="phones" id="phones"></div>
+  </section>
+
+  <section class="card">
+    <h2>Play Store listing</h2>
+    <div class="store">
+      <img id="storeImg" alt="Ample icon at 512 px">
+      <div><b>Ample: Expense &amp; Goal Tracker</b><small>512 × 512 store icon</small></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Files</h2>
+    <ul class="files">
+      <li>design/ample-icon/ample-icon.svg (master)</li>
+      <li>design/ample-icon/ample-mark-light.svg (mark on light backgrounds)</li>
+      <li>design/ample-icon/store/ample-512.png (Play Store icon)</li>
+      <li>design/ample-icon/android/ (adaptive icon, ready to copy into res/)</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+  const others = [["#E57373"],["#64B5F6"],["#FFD54F"],["#81C784"],["#BA68C8"],["#4DB6AC"],["#FF8A65"]];
+  const labels = ["Phone","Messages","Camera","Maps","Photos","Clock","Music"];
+  const ampleIcon = (themed) => themed
+    ? `<svg viewBox="0 0 108 108" style="border-radius:50%;--ring:#DDE8C9;--water:#DDE8C9"><rect width="108" height="108" fill="#3E4A35"/><use href="#ring"/></svg>`
+    : `<svg viewBox="0 0 108 108" style="border-radius:50%"><rect width="108" height="108" fill="#15191B"/><use href="#ring"/></svg>`;
+  const phone = (cls, title, themed) => {
+    const apps = labels.map((l, i) => `<div class="app"><i style="background:${themed ? "#3E4A35" : others[i][0]}"></i>${l}</div>`);
+    apps.splice(5, 0, `<div class="app">${ampleIcon(themed)}Ample</div>`);
+    return `<div class="phone ${cls}"><h3>${title}</h3><div class="grid">${apps.join("")}</div></div>`;
+  };
+  document.getElementById("phones").innerHTML =
+    phone("p-dark", "DARK WALLPAPER") + phone("p-light", "LIGHT WALLPAPER") + phone("p-themed", "THEMED ICONS ON", true);
+
+  // Play Store icon, rendered from the master at 512 px
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512"><defs><clipPath id="w"><circle cx="54" cy="54" r="19"/></clipPath></defs><rect width="108" height="108" fill="#15191B"/><circle cx="54" cy="54" r="26" fill="none" stroke="#F1F1EE" stroke-width="5.5"/><path clip-path="url(#w)" fill="#86CFC2" d="M28 51 q6.5 -6 13 0 t13 0 t13 0 t13 0 t13 0 V80 H28 Z"/></svg>`;
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement("canvas"); c.width = c.height = 512;
+    c.getContext("2d").drawImage(img, 0, 0, 512, 512);
+    window.storePng = c.toDataURL("image/png");
+    document.getElementById("storeImg").src = window.storePng;
+  };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+</script>
+</body>
+</html>
