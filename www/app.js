@@ -151,7 +151,8 @@
       const hist = (Array.isArray(v.hist) ? v.hist : []).filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, amount: clampN(h.amount, 0, 1e10, 0) })).sort((a, b) => a.from.localeCompare(b.from));
       return { id: String(v.id || uid()), name: String(v.name || INV[kind].label), kind, rate: clampN(v.rate, 0, 50, INV[kind].rate),
         base: clampN(v.base, 0, 1e12, 0), baseAt: numOr(v.baseAt, 0), from, until: isMonth(v.until) ? v.until : null,
-        hist: hist.length ? hist : [{ from, amount: clampN(v.monthly, 0, 1e10, 0) }] };
+        hist: hist.length ? hist : [{ from, amount: clampN(v.monthly, 0, 1e10, 0) }],
+        goalId: typeof v.goalId === 'string' && v.goalId ? v.goalId : null };
     });
     s.contribs = (Array.isArray(s.contribs) ? s.contribs : []).filter(c => c && isDay(c.date) && numOr(c.amount, 0) > 0).map(c => {
       const o = { id: String(c.id || uid()), invId: String(c.invId || ''), amount: Math.min(c.amount, 1e12), date: c.date, at: numOr(c.at, 0) };
@@ -285,7 +286,9 @@
 
   const goalOf = id => S.goals.find(g => g.id === id);
   const cashNeed = g => (g.loan ? g.price * g.downPct / 100 : g.price) + g.price * g.feesPct / 100;
-  const fundOf = g => g.start + sum(g.moves, m => m.amount);
+  // Investments saving for a goal feed it directly, so the same money is never entered twice.
+  const linkedTo = g => S.invest.filter(v => v.goalId === g.id);
+  const fundOf = g => g.start + sum(g.moves, m => m.amount) + sum(linkedTo(g), v => invValue(v));
   // How much goes into each goal per month. Set amounts first, then each goal's own track record,
   // then whatever the plan leaves is shared among the rest, so nothing is counted twice.
   function goalRates() {
@@ -293,12 +296,18 @@
     let pool = planSavings();
     for (const g of S.goals) {
       if (fundOf(g) >= cashNeed(g)) { res[g.id] = { rate: 0, basis: '' }; continue; }   // reached goals take nothing
-      if (g.monthly > 0) { res[g.id] = { rate: g.monthly, basis: `the ${inr(g.monthly)} a month you set` }; pool -= g.monthly; continue; }
+      const linkedMonthly = sum(linkedTo(g), v => invMonthly(v, thisMonth()));
+      if (g.monthly > 0 || linkedMonthly > 0) {
+        const parts = [g.monthly > 0 ? `the ${inr(g.monthly)} a month you set` : '', linkedMonthly > 0 ? `${inr(linkedMonthly)} a month from linked investments` : ''].filter(Boolean);
+        res[g.id] = { rate: g.monthly + linkedMonthly, plain: g.monthly, linked: linkedMonthly, basis: parts.join(' plus ') };
+        pool -= g.monthly;   // linked investments are already set aside in the plan
+        continue;
+      }
       auto.push(g);
     }
     // Goals without a set amount share what the plan leaves evenly, so one deposit never swings a forecast.
     const share = auto.length ? Math.max(pool, 0) / auto.length : 0;
-    for (const g of auto) res[g.id] = { rate: share, basis: auto.length > 1 ? `an even share of what your plan leaves, ${inr(share)} a month` : `what your plan leaves, ${inr(share)} a month` };
+    for (const g of auto) res[g.id] = { rate: share, plain: share, linked: 0, basis: auto.length > 1 ? `an even share of what your plan leaves, ${inr(share)} a month` : `what your plan leaves, ${inr(share)} a month` };
     return res;
   }
   // Actual average of past months' deposits, shown for information only.
@@ -313,17 +322,30 @@
     const down = g.loan ? g.price * g.downPct / 100 : g.price;
     const need = down + fees;
     const movedTotal = sum(g.moves, m => m.amount);
-    const fund = g.start + movedTotal;
+    const links = linkedTo(g), linkedValue = sum(links, v => invValue(v));
+    const fund = g.start + movedTotal + linkedValue;
     const remaining = Math.max(need - fund, 0);
-    const { rate, basis } = goalRates()[g.id] || { rate: 0, basis: '' };
-    // This month is month one. Whatever was already put in this month counts toward this month's amount.
-    const inThisMonth = sum(g.moves.filter(m => m.month === thisMonth()), m => m.amount);
-    const stillThisMonth = Math.max(rate - inThisMonth, 0);
+    const R = goalRates()[g.id] || { rate: 0, plain: 0, linked: 0, basis: '' };
+    const { rate, basis } = R;
+    // This month is month one. Whatever already went in this month counts toward this month's amount.
+    const inThisMonth = sum(g.moves.filter(m => m.month === thisMonth()), m => m.amount)
+      + sum(links, v => invIn(v.id, thisMonth()));
     let monthsToGo;
     if (remaining === 0) monthsToGo = 0;
-    else if (remaining <= stillThisMonth) monthsToGo = 1;
-    else if (rate > 0) monthsToGo = 1 + Math.ceil((remaining - stillThisMonth) / rate);
-    else monthsToGo = Infinity;
+    else if (!(rate > 0) && !(linkedValue > 0 && links.some(v => v.rate > 0))) monthsToGo = Infinity;
+    else {
+      // Month by month: linked investments grow at their expected return, other money does not.
+      const lr = linkedValue > 0 ? sum(links, v => invValue(v) * v.rate) / linkedValue : (links.length ? sum(links, v => v.rate) / links.length : 0);
+      const mr = lr / 1200;
+      let inv = linkedValue, plainSum = g.start + movedTotal, m = 0;
+      const inLinked = sum(links, v => invIn(v.id, thisMonth())), inPlain = inThisMonth - inLinked;
+      while (inv + plainSum < need && m < 1200) {
+        m++;
+        inv = inv * (1 + mr) + (m === 1 ? Math.max(R.linked - inLinked, 0) : R.linked);
+        plainSum += m === 1 ? Math.max(R.plain - inPlain, 0) : R.plain;
+      }
+      monthsToGo = inv + plainSum >= need ? Math.max(m, 1) : Infinity;
+    }
     if (monthsToGo > 1200) monthsToGo = Infinity;
     const reach = remaining === 0 ? thisMonth() : Number.isFinite(monthsToGo) ? addMonths(thisMonth(), monthsToGo - 1) : null;
     const monthsLeft = mIdx(g.by) - mIdx(thisMonth()) + 1;
@@ -411,7 +433,8 @@
     const spentIn = shortfall ? Math.min(st.spent, inc) : Math.min(st.spent, scale);
     const planIn = shortfall ? Math.max(inc - spentIn, 0) : st.left;
     const invs = invFor(viewMonth);
-    const investing = Math.min(sum(invs, v => Math.max(v.monthly, invIn(v.id, viewMonth))), saveAmt);
+    // A closed month counts only what actually went in; the current month also counts what is still planned.
+    const investing = Math.min(sum(invs, v => st.closed ? invIn(v.id, viewMonth) : Math.max(v.monthly, invIn(v.id, viewMonth))), saveAmt);
     const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, ${shortfall ? `over by ${inr(shortfall)}` : `saving ${inr(saveAmt)}${investing ? `, of which ${inr(investing)} invested` : ''}`}">
       ${seg('spent', spentIn)}${seg('planned', planIn)}${seg('invest', investing)}${seg('save', saveAmt - investing)}${shortfall ? seg('over', shortfall) : ''}</div>`;
 
@@ -496,7 +519,7 @@
 
     // Goal nudge: last week of the month, or any past month
     const moved = sum(allMoves().filter(m => m.month === viewMonth), m => m.amount);
-    const suggest = Math.max(st.onTrack - moved, 0);
+    const suggest = Math.max(st.onTrack - investing - moved, 0);   // money already going into investments is not offered again
     let fundBit = '';
     if ((!isNow || dLeft <= 7) && suggest > 0) {
       if (!S.goals.length) {
@@ -627,6 +650,8 @@
       facts.push(['Saved so far', big(m.fund), `${pct(m.fund, m.need)}% of the way`]);
     }
     if (av && av.avg > 0) facts.push(['You have averaged', inr(av.avg), `a month since ${monthShort(av.first)}`]);
+    const links = linkedTo(g);
+    if (links.length) facts.push(['Funded by investments', inr(sum(links, v => invValue(v))), links.map(v => esc(v.name)).join(', ')]);
     return `
       <section class="fund rv" style="--i:1">
         <span class="eyebrow">Saved for ${esc(g.name)}</span>
@@ -779,6 +804,7 @@
               <label class="mini"><span>Type</span><select data-inv="${v.id}" data-k="kind">${opts(v)}</select></label>
               <label class="mini"><span>Value now</span><input class="iamt num" type="text" inputmode="numeric" value="${inr(invValue(v))}" data-inv="${v.id}" data-k="value"></label>
               <label class="mini"><span>Return %</span><input class="num" type="number" inputmode="decimal" min="0" max="50" step="0.1" value="${v.rate}" data-inv="${v.id}" data-k="rate"></label>
+              <label class="mini mini-wide"><span>Saving for</span><select data-inv="${v.id}" data-k="goalId"><option value="">No goal</option>${S.goals.map(g => `<option value="${g.id}" ${v.goalId === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
               <button class="x" data-act="del-inv" data-id="${v.id}" aria-label="Delete ${esc(v.name)}">Delete</button>
             </div>
           </div>`).join('')}
@@ -956,7 +982,7 @@
         <div class="flow wealth-bar" role="img" aria-label="${rows.map(x => `${esc(x.v.name)} ${inr(x.value)}`).join(', ')}">
           ${rows.map((x, k) => x.value > 0 ? `<i style="width:${x.value / Math.max(t.total, 1) * 100}%;background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>` : '').join('')}
         </div>
-        <div class="mix-rows">${rows.map((x, k) => `<div><span class="k"><i style="background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>${esc(x.v.name)}</span><b class="num">${inr(x.value)}</b><small>${pct(x.value, t.total)}%</small></div>`).join('')}</div>
+        <div class="mix-rows">${rows.map((x, k) => `<div><span class="k"><i style="background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>${esc(x.v.name)}${x.v.goalId && goalOf(x.v.goalId) ? ` <small class="for-goal">for ${esc(goalOf(x.v.goalId).name)}</small>` : ''}</span><b class="num">${inr(x.value)}</b><small>${pct(x.value, t.total)}%</small></div>`).join('')}</div>
       </div>
       <div class="facts">
         <div class="fact"><span class="k">Going in each month</span><span class="v">${inr(t.monthly)}</span><span class="d">across ${plural(S.invest.filter(v => invMonthly(v, thisMonth()) > 0).length, 'investment')}</span></div>
@@ -1561,7 +1587,7 @@
       const g = goalOf(t.dataset.gid); if (!g) return;
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = `Tap again to delete ${g.name}`; setTimeout(() => { if (t.isConnected) { t.dataset.armed = ''; t.textContent = 'Delete this goal'; } }, 4000); return; }
       goalId = null;
-      withUndo(`${g.name} deleted`, () => { S.goals = S.goals.filter(x => x.id !== g.id); }, () => { goalId = g.id; });
+      withUndo(`${g.name} deleted`, () => { S.goals = S.goals.filter(x => x.id !== g.id); S.invest.forEach(v => { if (v.goalId === g.id) v.goalId = null; }); }, () => { goalId = g.id; });
     },
     'backup-now': async t => {
       if (!NB) return;
@@ -1698,6 +1724,7 @@
       else if (d.k === 'monthly') setInvMonthly(v, Math.min(Math.max(toNum(el.value), 0), 1e10));
       else if (d.k === 'value') { v.base = Math.min(Math.max(toNum(el.value), 0), 1e12); v.baseAt = Date.now(); }
       else if (d.k === 'rate') v.rate = Math.min(Math.max(toNum(el.value), 0), 50);
+      else if (d.k === 'goalId') v.goalId = goalOf(el.value) ? el.value : null;
       save({ soft: true }); refreshPlan();
     } else if (d.item && d.k) {
       const it = itemOf(d.item); if (!it) return;

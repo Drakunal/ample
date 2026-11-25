@@ -1039,3 +1039,7 @@ body.touring .fab { transform: none !important; opacity: 1 !important; }
 .proj-controls input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 32px; padding: 0; background: none; border: 0; }
 .proj-controls .chips .chip { height: 36px; padding: 0 12px; font-size: 13px; }
 @media (max-width: 380px) { .inv-fields { grid-template-columns: 1fr 1fr; } .inv-fields .x { justify-self: end; } }
+
+/* Investments linked to goals */
+.inv-fields .mini-wide { grid-column: 1 / -1; }
+.for-goal { font-size: 11.5px; color: var(--muted); margin-left: 4px; }
