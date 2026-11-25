@@ -62,6 +62,16 @@
     other: { label: 'Something else', price: 200000, months: 12 },
   };
   const kindLabel = k => (KINDS[k] || KINDS.other).label;
+  // Investments: money set aside that is not spending. Rates are only defaults for the projection.
+  const INV = {
+    emergency: { label: 'Emergency fund', rate: 6 },
+    mf: { label: 'Mutual funds / SIP', rate: 12 },
+    epf: { label: 'PPF / EPF', rate: 7.1 },
+    fd: { label: 'FD / RD', rate: 7 },
+    stocks: { label: 'Stocks', rate: 12 },
+    gold: { label: 'Gold', rate: 8 },
+    other: { label: 'Other', rate: 8 },
+  };
   const newGoal = (kind, name, price, by) => {
     const k = KINDS[kind] || KINDS.other;
     return {
@@ -78,6 +88,8 @@
     items: [],
     entries: [],
     goals: [],
+    invest: [],
+    contribs: [],
   });
   const base = s => s && Array.isArray(s.items) && Array.isArray(s.entries) && Array.isArray(s.incomes);
   const valid = s => base(s) && ((s.version === 1 && s.fund && Array.isArray(s.fund.moves) && s.goal) || (s.version === 2 && Array.isArray(s.goals)));
@@ -134,6 +146,18 @@
           .map(m => ({ id: String(m.id || uid()), amount: Math.min(m.amount, 1e12), month: m.month > thisMonth() ? thisMonth() : m.month, date: isDay(m.date) ? m.date : m.month + '-01' })),
       };
     });
+    s.invest = (Array.isArray(s.invest) ? s.invest : []).filter(v => v && typeof v === 'object').map(v => {
+      const kind = INV[v.kind] ? v.kind : 'other', from = isMonth(v.from) ? v.from : s.created;
+      const hist = (Array.isArray(v.hist) ? v.hist : []).filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, amount: clampN(h.amount, 0, 1e10, 0) })).sort((a, b) => a.from.localeCompare(b.from));
+      return { id: String(v.id || uid()), name: String(v.name || INV[kind].label), kind, rate: clampN(v.rate, 0, 50, INV[kind].rate),
+        base: clampN(v.base, 0, 1e12, 0), baseAt: numOr(v.baseAt, 0), from, until: isMonth(v.until) ? v.until : null,
+        hist: hist.length ? hist : [{ from, amount: clampN(v.monthly, 0, 1e10, 0) }] };
+    });
+    s.contribs = (Array.isArray(s.contribs) ? s.contribs : []).filter(c => c && isDay(c.date) && numOr(c.amount, 0) > 0).map(c => {
+      const o = { id: String(c.id || uid()), invId: String(c.invId || ''), amount: Math.min(c.amount, 1e12), date: c.date, at: numOr(c.at, 0) };
+      if (c.via === 'pay') o.via = 'pay';
+      return o;
+    });
     s.savedAt = numOr(s.savedAt, 0);
     s.version = 2;
     return s;
@@ -187,6 +211,7 @@
   let searchAll = false;
   let selectedDow = -1;
   let insAllCats = false;
+  let projYears = 10, projRate = null;   // Wealth projection settings
   let backTo = null;        // where Android Back returns to after a jump between tabs   // Insights: show every category instead of the top 5
   const open = {};
   let goalId = null;      // null: all goals, 'new': create form, else a goal id
@@ -228,7 +253,7 @@
   const itemOf = id => S.items.find(i => i.id === id);
   const itemName = id => (itemOf(id) || {}).name || 'Other';
   const firstMonth = () => [S.created, ...S.entries.map(e => e.date.slice(0, 7))].sort()[0];
-  const planSavings = () => incomeFor(thisMonth()) - plannedTotal();
+  const planSavings = () => incomeFor(thisMonth()) - plannedTotal() - investPlanned(thisMonth());
 
   function stats(month) {
     const es = S.entries.filter(e => e.date.slice(0, 7) === month);
@@ -239,8 +264,10 @@
     const spent = sum(es, e => e.amount);
     let planned = 0, committed = other, left = 0, varLeft = 0, overBy = 0;
     const groups = { needs: 0, wants: 0 };
+    const settled = new Set(es.filter(e => e.via === 'pay').map(e => e.itemId));
     for (const it of items) {
       const s = by[it.id] || 0;
+      if (it.fixed && settled.has(it.id)) { planned += it.planned; committed += s; groups[it.group] += s; continue; }
       planned += it.planned;
       committed += Math.max(s, it.planned);
       left += Math.max(it.planned - s, 0);
@@ -253,7 +280,7 @@
     const closed = month < thisMonth();
     if (closed) { committed = spent; left = 0; varLeft = 0; }
     const income = incomeFor(month);
-    return { es, by, other, spent, planned, committed, left, varLeft, overBy, groups, income, closed, items, onTrack: income - committed };
+    return { es, by, other, spent, planned, committed, left, varLeft, overBy, groups, income, closed, items, settled, onTrack: income - committed };
   }
 
   const goalOf = id => S.goals.find(g => g.id === id);
@@ -309,6 +336,15 @@
     return { down, fees, need, fund, movedTotal, remaining, rate, basis, monthsToGo, reach, monthsLeft, passed, needPerMonth, slack, loan: P, emi, n };
   }
   const allMoves = () => S.goals.flatMap(g => g.moves);
+  const invActive = (v, k) => v.from <= k && (!v.until || k <= v.until);
+  const invMonthly = (v, k) => { let a = v.hist[0] ? v.hist[0].amount : 0; for (const r of v.hist) if (r.from <= k) a = r.amount; return a; };
+  const invFor = k => S.invest.filter(v => invActive(v, k)).map(v => Object.assign({}, v, { monthly: invMonthly(v, k) }));
+  const invIn = (id, k) => sum(S.contribs.filter(c => c.invId === id && c.date.slice(0, 7) === k), c => c.amount);
+  // What an investment holds now: the last value the user gave, plus what went in after that.
+  const invValue = v => v.base + sum(S.contribs.filter(c => c.invId === v.id && (c.at || 0) > v.baseAt), c => c.amount);
+  const investPlanned = k => sum(invFor(k), v => v.monthly);
+  function setInvMonthly(v, amount) { const m = thisMonth(); v.hist = v.hist.filter(h => h.from < m); v.hist.push({ from: m, amount }); }
+  const dueOverride = {};   // amounts changed for this month only, before tapping Pay or Invested
 
   /* ================= counters ================= */
   const shown = {};
@@ -374,8 +410,10 @@
     const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
     const spentIn = shortfall ? Math.min(st.spent, inc) : Math.min(st.spent, scale);
     const planIn = shortfall ? Math.max(inc - spentIn, 0) : st.left;
-    const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, ${shortfall ? `over by ${inr(shortfall)}` : `saving ${inr(saveAmt)}`}">
-      ${seg('spent', spentIn)}${seg('planned', planIn)}${seg('save', saveAmt)}${shortfall ? seg('over', shortfall) : ''}</div>`;
+    const invs = invFor(viewMonth);
+    const investing = Math.min(sum(invs, v => Math.max(v.monthly, invIn(v.id, viewMonth))), saveAmt);
+    const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, ${shortfall ? `over by ${inr(shortfall)}` : `saving ${inr(saveAmt)}${investing ? `, of which ${inr(investing)} invested` : ''}`}">
+      ${seg('spent', spentIn)}${seg('planned', planIn)}${seg('invest', investing)}${seg('save', saveAmt - investing)}${shortfall ? seg('over', shortfall) : ''}</div>`;
 
     const hero = `
       <section class="hero rv" style="--i:${i++}">
@@ -383,7 +421,7 @@
         <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${num(st.onTrack, 'h-save')}</span>
         <span class="sub">${st.onTrack < 0
           ? (st.closed ? `You spent ${inr(-st.onTrack)} more than your take-home` : `Your spends plus what is still planned come to ${inr(-st.onTrack)} more than your take-home`)
-          : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} take-home${isNow ? `, if the rest of ${mName(viewMonth)} goes to plan` : ''}`}</span>
+          : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} take-home${isNow ? `, if the rest of ${mName(viewMonth)} goes to plan` : ''}${investing ? `. ${inr(investing)} of it goes into investments.` : ''}`}</span>
         ${flow}
         <div class="stats">
           <div><span class="k"><i class="sw-spent"></i>Spent</span><span class="v">${inr(st.spent)}</span></div>
@@ -403,14 +441,17 @@
 
     // Bills
     const bills = st.items.filter(x => x.fixed && (x.planned > 0 || (st.by[x.id] || 0) > 0));
-    const paidCount = bills.filter(b => (st.by[b.id] || 0) >= b.planned).length;
-    const due = sum(bills, b => Math.max(b.planned - (st.by[b.id] || 0), 0));
+    const isPaid = b => st.settled.has(b.id) || (st.by[b.id] || 0) >= b.planned;
+    const paidCount = bills.filter(isPaid).length;
+    const due = sum(bills.filter(b => !isPaid(b)), b => Math.max(b.planned - (st.by[b.id] || 0), 0));
     const billRows = bills.map(b => {
-      const s = st.by[b.id] || 0, paid = s >= b.planned, part = s > 0 && !paid, extra = s - b.planned;
-      const sub = part ? `${inrX(s)} paid, ${inr(b.planned - s)} due` : paid && extra > 0 ? `${inrX(s)} paid, <span class="over-t">${inrX(extra)} over</span>` : inr(b.planned);
+      const s = st.by[b.id] || 0, paid = isPaid(b), part = s > 0 && !paid, extra = s - b.planned;
+      const key = `b:${b.id}:${viewMonth}`, dueNow = dueOverride[key] != null ? dueOverride[key] : Math.max(b.planned - s, 0);
+      const dueBtn = `<button class="due" data-act="edit-due" data-key="${key}" data-amt="${dueNow}" aria-label="Change this month's amount for ${esc(b.name)}, now ${inr(dueNow)}">${inrX(dueNow)}</button>${dueOverride[key] != null ? ' <span class="muted">this month</span>' : ''}`;
+      const sub = paid ? (extra > 0 && !st.settled.has(b.id) ? `${inrX(s)} paid, <span class="over-t">${inrX(extra)} over</span>` : `${inrX(s)} paid`) : part ? `${inrX(s)} paid, ${dueBtn} due` : dueBtn;
       return `<div class="bill ${paid ? 'paid' : ''}">
-        <button class="name" data-act="add" data-item="${b.id}" data-amt="${paid ? '' : Math.max(b.planned - s, 0)}" aria-label="Log a different amount for ${esc(b.name)}"><b>${esc(b.name)}</b><small>${sub}</small></button>
-        <button class="pay ${paid ? 'done' : ''} ${justPaid === b.id ? 'just' : ''}" data-act="${paid ? 'unpay' : 'pay'}" data-item="${b.id}" aria-pressed="${paid}" aria-label="${paid ? `${esc(b.name)} paid. Tap to mark unpaid` : `Pay ${esc(b.name)}, ${inr(b.planned - s)}`}">${paid ? `${tick}Paid` : 'Pay'}</button>
+        <div class="name"><b>${esc(b.name)}</b><small>${sub}</small></div>
+        <button class="pay ${paid ? 'done' : ''} ${justPaid === b.id ? 'just' : ''}" data-act="${paid ? 'unpay' : 'pay'}" data-item="${b.id}" aria-pressed="${paid}" aria-label="${paid ? `${esc(b.name)} paid. Tap to mark unpaid` : `Pay ${esc(b.name)}, ${inr(dueNow)}`}">${paid ? `${tick}Paid` : 'Pay'}</button>
       </div>`;
     }).join('');
     justPaid = null;
@@ -428,6 +469,22 @@
         <span class="meta">${inrX(s)} of ${inr(c.planned)}</span>
       </button>`;
     }).join('');
+    // Investments: one tap when the month's amount goes in; the amount can be changed for this month first.
+    const invShown = invs.filter(v => v.monthly > 0 || invIn(v.id, viewMonth) > 0);
+    const invSettled = v => S.contribs.some(c => c.invId === v.id && c.via === 'pay' && c.date.slice(0, 7) === viewMonth);
+    const invIsDone = v => invSettled(v) || (invIn(v.id, viewMonth) >= v.monthly && invIn(v.id, viewMonth) > 0);
+    const invDone = invShown.filter(invIsDone).length;
+    const invRows = invShown.map(v => {
+      const put = invIn(v.id, viewMonth), done = invIsDone(v);
+      const key = `i:${v.id}:${viewMonth}`, dueNow = dueOverride[key] != null ? dueOverride[key] : Math.max(v.monthly - put, 0);
+      const dueBtn = `<button class="due" data-act="edit-due" data-key="${key}" data-amt="${dueNow}" aria-label="Change this month's amount for ${esc(v.name)}, now ${inr(dueNow)}">${inrX(dueNow)}</button>${dueOverride[key] != null ? ' <span class="muted">this month</span>' : ''}`;
+      const sub = done ? `${inrX(put)} invested` : put > 0 ? `${inrX(put)} in, ${dueBtn} to go` : dueBtn;
+      return `<div class="bill inv-row ${done ? 'paid' : ''}">
+        <div class="name"><b>${esc(v.name)}</b><small>${sub}</small></div>
+        <button class="pay ${done ? 'done' : ''} ${justPaid === v.id ? 'just' : ''}" data-act="${done ? 'uninvest' : 'invest'}" data-inv="${v.id}" aria-pressed="${done}" aria-label="${done ? `${esc(v.name)} invested. Tap to undo` : `Invest ${inr(dueNow)} in ${esc(v.name)}`}">${done ? `${tick}Invested` : 'Invest'}</button>
+      </div>`;
+    }).join('');
+    const invDue = sum(invShown.filter(v => !invIsDone(v)), v => Math.max(v.monthly - invIn(v.id, viewMonth), 0));
     const variable = [...st.items.filter(x => !x.fixed && x.group === 'needs'), ...st.items.filter(x => !x.fixed && x.group === 'wants')];
     const leftOf = list => sum(list, c => Math.max(c.planned - (st.by[c.id] || 0), 0));
 
@@ -469,6 +526,7 @@
       ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your take-home and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
       ${sec('Fixed costs', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
+      ${sec('Investments', invShown.length ? `${invDone} of ${invShown.length} done${invDue ? `, ${inr(invDue)} to go` : ''}` : '', invRows)}
       ${sec('Variable costs', `${inr(leftOf(variable))} ${st.closed ? 'under' : 'left'}`, catRows(variable))}
       ${other}${fundBit}`;
   }
@@ -696,13 +754,37 @@
     const cur = itemsFor(thisMonth());
     const n = sum(cur.filter(i => i.fixed), i => i.planned);
     const w = sum(cur.filter(i => !i.fixed), i => i.planned);
+    const iv = investPlanned(thisMonth());
     const s = inc - n - w, tot = Math.max(inc, n + w, 1);
-    return `<div class="split"><i class="n" style="width:${n / tot * 100}%"></i><i class="w" style="width:${w / tot * 100}%"></i>${s > 0 ? `<i class="s" style="width:${s / tot * 100}%"></i>` : ''}</div>
+    return `<div class="split"><i class="n" style="width:${n / tot * 100}%"></i><i class="w" style="width:${w / tot * 100}%"></i>${s > 0 ? `${iv > 0 ? `<i class="iv" style="width:${Math.min(iv, s) / tot * 100}%"></i>` : ''}${s - iv > 0 ? `<i class="s" style="width:${(s - Math.min(iv, s)) / tot * 100}%"></i>` : ''}` : ''}</div>
       <div class="stats">
         <div><span class="k"><i class="sw-spent"></i>Fixed ${pct(n, inc)}%</span><span class="v">${inr(n)}</span></div>
         <div><span class="k"><i class="sw-plan"></i>Variable ${pct(w, inc)}%</span><span class="v">${inr(w)}</span></div>
         <div><span class="k"><i class="sw-save"></i>Save ${pct(s, inc)}%</span><span class="v ${s < 0 ? 'over-t' : ''}">${inr(s)}</span></div>
-      </div>`;
+      </div>
+      ${iv > 0 ? `<p class="muted" style="font-size:13px;margin-top:10px">${inr(iv)} a month of that goes into your investments${s - iv < 0 ? `, which is ${inr(iv - s)} more than the plan leaves` : `, leaving ${inr(s - iv)}`}.</p>` : ''}`;
+  }
+
+  function investSection() {
+    const list = invFor(thisMonth());
+    const opts = v => Object.entries(INV).map(([k, x]) => `<option value="${k}" ${v.kind === k ? 'selected' : ''}>${x.label}</option>`).join('');
+    return `<section class="section rv" style="--i:3">
+        <div class="sec-head"><h2>Investments</h2><span class="num" id="invTotal">${inr(investPlanned(thisMonth()))}<small> a month</small></span></div>
+        <p class="sec-note">Emergency fund, SIPs, PPF, FDs and more. Not counted as spending. Tap Invested on Home each month.</p>
+        <div class="list">
+          ${list.map(v => `<div class="item inv-item">
+            <input class="iname" type="text" value="${esc(v.name)}" data-inv="${v.id}" data-k="name" aria-label="Name">
+            <input class="iamt num" type="text" inputmode="numeric" value="${inr(v.monthly)}" data-inv="${v.id}" data-k="monthly" aria-label="Monthly amount for ${esc(v.name)}">
+            <div class="inv-fields">
+              <label class="mini"><span>Type</span><select data-inv="${v.id}" data-k="kind">${opts(v)}</select></label>
+              <label class="mini"><span>Value now</span><input class="iamt num" type="text" inputmode="numeric" value="${inr(invValue(v))}" data-inv="${v.id}" data-k="value"></label>
+              <label class="mini"><span>Return %</span><input class="num" type="number" inputmode="decimal" min="0" max="50" step="0.1" value="${v.rate}" data-inv="${v.id}" data-k="rate"></label>
+              <button class="x" data-act="del-inv" data-id="${v.id}" aria-label="Delete ${esc(v.name)}">Delete</button>
+            </div>
+          </div>`).join('')}
+          <button class="add-line" data-act="add-inv">+ Add an investment</button>
+        </div>
+      </section>`;
   }
 
   function viewPlan() {
@@ -744,6 +826,7 @@
       </section>
       ${group('fixed', 'Fixed costs', 2, 'Rent, bills, EMIs, subscriptions. Set the amount once and tap Pay on Home each month.')}
       ${group('variable', 'Variable costs', 3, 'Groceries, food, shopping. Log these as you spend.')}
+      ${investSection()}
       <p class="muted rv" style="--i:3;font-size:13px;margin:12px 2px 0">Changing an amount, adding or removing a line applies from ${mName(thisMonth())} on. Earlier months keep what they had.</p>
       <section class="section rv" style="--i:4">
         <div class="sec-head"><h2>Backup</h2></div>
@@ -805,6 +888,88 @@
     if (a >= 1e3) return `${sg}₹${+(a / 1e3).toFixed(a >= 1e4 ? 0 : 1)}k`;
     return `${sg}₹${Math.round(a)}`;
   };
+
+  function wealthTotals() {
+    const list = S.invest.map(v => ({ v, value: invValue(v) }));
+    const total = sum(list, x => x.value);
+    const monthly = investPlanned(thisMonth());
+    const w = list.length ? (total > 0 ? sum(list, x => x.value * x.v.rate) / total : sum(S.invest, v => v.rate) / S.invest.length) : 10;
+    return { list, total, monthly, avgRate: Math.round(w * 2) / 2 };
+  }
+  function projHtml(bodyOnly) {
+    const t = wealthTotals();
+    const rate = projRate == null ? t.avgRate : projRate, n = projYears * 12, r = rate / 1200;
+    let val = t.total, put = t.total;
+    const pts = [{ m: 0, val, put }];
+    for (let m = 1; m <= n; m++) { val = val * (1 + r) + t.monthly; put += t.monthly; if (m % Math.max(1, Math.round(n / 60)) === 0 || m === n) pts.push({ m, val, put }); }
+    const W = 320, H = 168, pL = 46, pR = 12, pT = 14, pB = 26, maxV = Math.max(val, 1) * 1.06;
+    const x = m => pL + (m / n) * (W - pL - pR), y = v => pT + (1 - v / maxV) * (H - pT - pB);
+    const line = k => pts.map(p => `${x(p.m).toFixed(1)},${y(p[k]).toFixed(1)}`).join(' ');
+    const area = k => `${x(0).toFixed(1)},${(H - pB).toFixed(1)} ${line(k)} ${x(n).toFixed(1)},${(H - pB).toFixed(1)}`;
+    const ticksX = [0, Math.round(projYears / 2), projYears];
+    const body = `
+      <div class="proj-head">
+        <span class="k">In ${plural(projYears, 'year')}</span>
+        <span class="proj-big">${big(val)}</span>
+        <span class="d">${big(put)} put in, <b>${big(val - put)}</b> growth</span>
+      </div>
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Projection: ${inr(val)} in ${plural(projYears, 'year')} at ${rate}% a year, of which ${inr(put)} put in">
+        ${[0, .5, 1].map(f => `<line class="c-grid" x1="${pL}" y1="${y(maxV * f).toFixed(1)}" x2="${W - pR}" y2="${y(maxV * f).toFixed(1)}"/><text class="c-axis" x="${pL - 6}" y="${(y(maxV * f) + 3.5).toFixed(1)}" text-anchor="end">${compactInr(maxV * f)}</text>`).join('')}
+        <polygon class="w-grow" points="${area('val')}"/>
+        <polygon class="w-put" points="${area('put')}"/>
+        <polyline class="w-line" points="${line('val')}"/>
+        ${ticksX.map(yv => `<text class="c-axis" x="${x(yv * 12).toFixed(1)}" y="${H - 6}" text-anchor="middle">${yv === 0 ? 'Now' : `${yv}y`}</text>`).join('')}
+      </svg>
+      <div class="chart-leg"><span><i class="sw-put"></i>Put in</span><span><i class="sw-save"></i>Growth</span></div>
+      <p class="chart-note">Adds ${inr(t.monthly)} a month at ${rate}% a year, compounded monthly. Real returns vary; this is a guide, not a promise.</p>`;
+    if (bodyOnly) return body;
+    return `<div id="projBody">${body}</div>
+      <div class="proj-controls">
+        <label class="field"><span>Return: <b id="projRateVal">${rate}% a year</b></span>
+          <input type="range" id="projRate" min="1" max="20" step="0.5" value="${rate}" aria-label="Expected return per year"></label>
+        <div class="chips tight" role="radiogroup" aria-label="Period">${[1, 3, 5, 10, 15, 20, 30].map(yv => `<button class="chip" role="radio" aria-checked="${yv === projYears}" data-act="proj-years" data-y="${yv}">${yv}y</button>`).join('')}</div>
+      </div>`;
+  }
+  // Only the figures and chart redraw, so the slider keeps working while it is dragged.
+  function refreshProj() {
+    const b = $('#projBody'); if (!b) return;
+    b.innerHTML = projHtml(true);
+    const rate = projRate == null ? wealthTotals().avgRate : projRate;
+    const lab = $('#projRateVal'); if (lab) lab.textContent = `${rate}% a year`;
+    document.querySelectorAll('[data-act="proj-years"]').forEach(c => c.setAttribute('aria-checked', String(+c.dataset.y === projYears)));
+  }
+  function wealthHtml(i) {
+    if (!S.invest.length) return `<section class="section rv" style="--i:${i}"><div class="sec-head"><h2>Wealth</h2></div>
+      <div class="list"><div class="empty-state"><strong>Track what you are building</strong>Add your emergency fund, SIPs, PPF or FDs in Plan, with what they hold today, and see how they can grow.<br><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div></div></section>`;
+    const t = wealthTotals(), yr = thisMonth().slice(0, 4);
+    const tints = [100, 72, 50, 34, 22, 14, 8];
+    const rows = [...t.list].sort((a, b) => b.value - a.value);
+    const ef = sum(t.list.filter(x => x.v.kind === 'emergency'), x => x.value);
+    const needs = sum(itemsFor(thisMonth()).filter(x => x.group === 'needs'), x => x.planned);
+    const months = needs > 0 ? ef / needs : 0;
+    const addedYear = sum(S.contribs.filter(c => c.date.slice(0, 4) === yr), c => c.amount);
+    return `<section class="section wealth rv" style="--i:${i}">
+      <div class="sec-head"><h2>Wealth</h2><span class="aside">${plural(S.invest.length, 'investment')}</span></div>
+      <div class="pane chart-card">
+        <span class="k">All your investments now</span>
+        <span class="wealth-big">${num(t.total, 'w-total')}</span>
+        <div class="flow wealth-bar" role="img" aria-label="${rows.map(x => `${esc(x.v.name)} ${inr(x.value)}`).join(', ')}">
+          ${rows.map((x, k) => x.value > 0 ? `<i style="width:${x.value / Math.max(t.total, 1) * 100}%;background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>` : '').join('')}
+        </div>
+        <div class="mix-rows">${rows.map((x, k) => `<div><span class="k"><i style="background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>${esc(x.v.name)}</span><b class="num">${inr(x.value)}</b><small>${pct(x.value, t.total)}%</small></div>`).join('')}</div>
+      </div>
+      <div class="facts">
+        <div class="fact"><span class="k">Going in each month</span><span class="v">${inr(t.monthly)}</span><span class="d">across ${plural(S.invest.filter(v => invMonthly(v, thisMonth()) > 0).length, 'investment')}</span></div>
+        <div class="fact"><span class="k">Added in ${yr}</span><span class="v">${inr(addedYear)}</span><span class="d">marked Invested on Home</span></div>
+      </div>
+      ${S.invest.some(v => v.kind === 'emergency') ? `<div class="pane ef-card">
+        <div class="ef-top"><span class="k">Emergency fund</span><span class="v">${needs > 0 ? `${months.toFixed(1)} months` : inr(ef)}</span></div>
+        <div class="meter ${months <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(months / 6 * 100, 100)}%"></i></div>
+        <p class="d">${needs > 0 ? (months >= 6 ? `Covers your ${inr(needs)} of monthly needs for over 6 months. A comfortable cushion.` : `Covers ${months.toFixed(1)} months of your ${inr(needs)} monthly needs. About ${inr(Math.max(needs * 6 - ef, 0))} more reaches 6 months.`) : 'Add your needs in Plan to see how many months this covers.'}</p>
+      </div>` : ''}
+      <div class="pane chart-card" id="projBox">${projHtml()}</div>
+    </section>`;
+  }
 
   function viewInsights() {
     const st = stats(viewMonth);
@@ -1038,7 +1203,8 @@
       <div class="ins-grid">
         <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Variable costs</h2><span class="aside">${cats.length ? 'tap to see spends' : ''}</span></div>${topCats}</section>
         <section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Month by month</h2><span class="aside">spent and saved</span></div>${trendHtml}</section>
-      </div>`;
+      </div>
+      ${wealthHtml(i++)}`;
   }
 
   /* ================= render ================= */
@@ -1280,6 +1446,7 @@
   }
   const refreshPlan = () => {
     const el = $('#planTotals'); if (el) { el.classList.add('static'); el.innerHTML = planTotals(); }
+    const it = $('#invTotal'); if (it) it.innerHTML = `${inr(investPlanned(thisMonth()))}<small> a month</small>`;
     ['fixed', 'variable'].forEach(g => { const t = document.querySelector(`[data-gtotal="${g}"]`); if (t) t.textContent = inr(sum(itemsFor(thisMonth()).filter(i => (g === 'fixed') === !!i.fixed), i => i.planned)); });
     renderSide();
   };
@@ -1300,7 +1467,9 @@
     'pick-date': t => { sh.date = t.dataset.d === '0' ? todayISO() : daysAgoISO(1); haptic(); renderDate(); },
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
-      const amount = Math.max(plannedFor(it, viewMonth) - (stats(viewMonth).by[it.id] || 0), 0); if (!amount) return;
+      const key = `b:${it.id}:${viewMonth}`;
+      const amount = dueOverride[key] != null ? dueOverride[key] : Math.max(plannedFor(it, viewMonth) - (stats(viewMonth).by[it.id] || 0), 0); if (!amount) return;
+      delete dueOverride[key];
       const date = defaultDate();
       haptic('MEDIUM'); justPaid = it.id;
       withUndo(`${it.name} paid, ${inr(amount)}`, () => S.entries.push({ id: uid(), itemId: it.id, amount, note: '', date, at: Date.now(), via: 'pay' }));
@@ -1318,6 +1487,38 @@
       withUndo(`${it.name} marked unpaid`, () => { const ids = new Set(viaPay.map(e => e.id)); S.entries = S.entries.filter(e => !ids.has(e.id)); });
     },
     filter: t => { filter = t.dataset.f; render(); },
+    invest: t => {
+      const v = S.invest.find(x => x.id === t.dataset.inv); if (!v) return;
+      const key = `i:${v.id}:${viewMonth}`;
+      const amount = dueOverride[key] != null ? dueOverride[key] : Math.max(invMonthly(v, viewMonth) - invIn(v.id, viewMonth), 0); if (!amount) return;
+      delete dueOverride[key];
+      haptic('MEDIUM'); justPaid = v.id;
+      withUndo(`${inr(amount)} invested in ${v.name}`, () => S.contribs.push({ id: uid(), invId: v.id, amount, date: defaultDate(), at: Date.now(), via: 'pay' }));
+    },
+    uninvest: t => {
+      const v = S.invest.find(x => x.id === t.dataset.inv); if (!v) return;
+      haptic();
+      withUndo(`${v.name} marked not done`, () => { S.contribs = S.contribs.filter(c => !(c.invId === v.id && c.date.slice(0, 7) === viewMonth && c.via === 'pay')); });
+    },
+    'edit-due': t => {
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.inputMode = 'decimal'; inp.className = 'due-input num';
+      inp.value = String(+t.dataset.amt || ''); inp.dataset.due = t.dataset.key; inp.dataset.orig = t.dataset.amt;
+      inp.setAttribute('aria-label', 'Amount for this month only');
+      t.replaceWith(inp); inp.focus(); inp.select();
+    },
+    'add-inv': () => {
+      const kind = S.invest.some(v => v.kind === 'emergency') ? 'mf' : 'emergency', m = thisMonth();
+      const v = { id: uid(), name: INV[kind].label, kind, rate: INV[kind].rate, base: 0, baseAt: 0, from: m, until: null, hist: [{ from: m, amount: 0 }] };
+      S.invest.push(v); save(); render();
+      const el = $(`[data-inv="${v.id}"][data-k="name"]`); if (el) { el.focus(); el.select(); }
+    },
+    'del-inv': t => {
+      const v = S.invest.find(x => x.id === t.dataset.id); if (!v) return;
+      if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Confirm'; toast(`Deletes ${v.name} and its history. Tap Confirm.`); setTimeout(() => { if (t.isConnected) { t.dataset.armed = ''; t.textContent = 'Delete'; } }, 6000); return; }
+      withUndo(`${v.name} deleted`, () => { S.invest = S.invest.filter(x => x.id !== v.id); S.contribs = S.contribs.filter(c => c.invId !== v.id); });
+    },
+    'proj-years': t => { projYears = +t.dataset.y; haptic(); refreshProj(); },
     'clear-search': () => { searchQ = ''; const inp = $('#actSearch'); if (inp) { inp.value = ''; inp.focus(); } const clr = $('#actClear'); if (clr) clr.hidden = true; const b = $('#actBody'); if (b) b.innerHTML = activityBody(); },
     'toggle-scope': () => { searchAll = !searchAll; haptic(); render(); },
     'pick-dow': t => { const d = +t.dataset.dow; selectedDow = selectedDow === d ? -1 : d; haptic(); const y = window.scrollY; render(); window.scrollTo(0, y); const f = document.querySelector(`[data-act="pick-dow"][data-dow="${d}"]`); if (f) f.focus({ preventScroll: true }); },
@@ -1441,7 +1642,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
@@ -1462,7 +1663,8 @@
     if (!el.closest('#sheet')) undoStack.length = 0;
     if ('words' in d) { const h = el.parentElement.querySelector('.words'); const n = toNum(el.value); if (h) h.textContent = n >= 1000 ? `= ₹${lakhWords(n)}` : ''; }
     // An emptied number field is mid-edit: wait for a value instead of saving 0.
-    if ((el.type === 'number' || el.classList.contains('iamt')) && el.value.trim() === '' && (d.g || d.item || 'income' in d || d.move)) return;
+    if (el.id === 'projRate') { projRate = +el.value; refreshProj(); return; }
+    if ((el.type === 'number' || el.classList.contains('iamt')) && el.value.trim() === '' && (d.g || d.item || d.inv || 'income' in d || d.move)) return;
     if (d.g && d.gid) {
       const g = goalOf(d.gid); if (!g) return;
       const k = d.g;
@@ -1489,6 +1691,14 @@
       else if (/^\d{4}-\d{2}$/.test(el.value)) { if (el.value > thisMonth()) { toast('Deposits can only be for this month or earlier'); el.value = m.month; return; } m.month = el.value; } else return;
       save({ soft: true }); refreshGoal(g);
       const t = $('#depTotal'); if (t) t.textContent = inr(sum(g.moves, x => x.amount));
+    } else if (d.inv && d.k) {
+      const v = S.invest.find(x => x.id === d.inv); if (!v) return;
+      if (d.k === 'name') v.name = el.value.trim() || INV[v.kind].label;
+      else if (d.k === 'kind') { if (INV[el.value]) { const keepRate = v.rate !== INV[v.kind].rate; v.kind = el.value; if (!keepRate) { v.rate = INV[v.kind].rate; const r = el.closest('.inv-item').querySelector('[data-k="rate"]'); if (r) r.value = v.rate; } } }
+      else if (d.k === 'monthly') setInvMonthly(v, Math.min(Math.max(toNum(el.value), 0), 1e10));
+      else if (d.k === 'value') { v.base = Math.min(Math.max(toNum(el.value), 0), 1e12); v.baseAt = Date.now(); }
+      else if (d.k === 'rate') v.rate = Math.min(Math.max(toNum(el.value), 0), 50);
+      save({ soft: true }); refreshPlan();
     } else if (d.item && d.k) {
       const it = itemOf(d.item); if (!it) return;
       if (d.k === 'name') { it.name = el.value.trim() || 'Untitled'; const a = el.parentElement.querySelector('[data-k="planned"]'); if (a) a.setAttribute('aria-label', `Monthly amount for ${it.name}`); }
@@ -1564,7 +1774,20 @@
 
   // Plan amounts read as ₹20,000 and turn into plain digits while being edited.
   document.addEventListener('focusin', e => { const el = e.target; if (el.classList && el.classList.contains('iamt')) { el.value = String(toNum(el.value) || ''); setTimeout(() => el.select(), 0); } });
-  document.addEventListener('focusout', e => { const el = e.target; if (el.classList && el.classList.contains('iamt')) { const it = itemOf(el.dataset.item); el.value = inr(it ? it.planned : toNum(el.value)); } });
+  document.addEventListener('focusout', e => {
+    const el = e.target;
+    if (el.classList && el.classList.contains('iamt')) {
+      if (el.dataset.inv) { const v = S.invest.find(x => x.id === el.dataset.inv); el.value = inr(!v ? toNum(el.value) : el.dataset.k === 'value' ? invValue(v) : invMonthly(v, thisMonth())); }
+      else { const it = itemOf(el.dataset.item); el.value = inr(it ? it.planned : toNum(el.value)); }
+    }
+    // A this-month amount typed on Home: keep it for this month only. The short delay lets a tap on Pay land first.
+    if (el.classList && el.classList.contains('due-input')) {
+      const n = toNum(el.value), k = el.dataset.due;
+      if (el.value.trim() !== '' && n >= 0 && String(n) !== String(+el.dataset.orig)) dueOverride[k] = n;
+      setTimeout(() => { if (view === 'home') { render(); lockUntil = 0; } }, 180);   // a quick tap on Pay or Invest must still count
+    }
+  });
+  document.addEventListener('keydown', e => { const el = e.target; if (el.classList && el.classList.contains('due-input') && (e.key === 'Enter' || e.key === 'Escape')) { if (e.key === 'Escape') el.value = el.dataset.orig; el.blur(); } });
   let lastFlush = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden && Date.now() - lastFlush > 1500) mirror(); });
   // The page shrinks when the on-screen keyboard opens; give that space to the content.

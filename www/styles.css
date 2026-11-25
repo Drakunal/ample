@@ -996,3 +996,46 @@ body[data-view="home"] .callout + .section { margin-top: 44px; }
 .inline-link { display: inline; min-height: 0; padding: 0; font-size: inherit; }
 body.touring .fab { transform: none !important; opacity: 1 !important; }
 @media (prefers-reduced-motion: reduce) { .tour-card.in { animation: none; } .tour-spot { transition: none; } }
+
+/* ================= investments and wealth ================= */
+/* Home bar: invested money is part of saving, a deeper tone of the saving colour */
+.flow .invest { background: color-mix(in srgb, var(--accent) 62%, var(--ink)); }
+.split .iv { background: color-mix(in srgb, var(--accent) 62%, var(--ink)); }
+/* This month's amount on a fixed cost or investment: tap to change it for this month only */
+.bill .due { background: none; border: 0; padding: 2px 0; color: inherit; font: inherit; font-variant-numeric: tabular-nums;
+  text-decoration: underline dotted var(--line-2); text-underline-offset: 4px; min-height: 28px; }
+.bill .due:active { opacity: .6; }
+.due-input { width: 108px; min-height: 34px; padding: 4px 10px; font-size: 14px; border-radius: 10px; }
+/* Plan: investment rows */
+.inv-item { grid-template-areas: "name amt" "fields fields"; }
+.inv-fields { grid-area: fields; display: grid; grid-template-columns: 1.3fr 1fr .8fr auto; gap: 8px; align-items: end; }
+.inv-fields .mini { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.inv-fields .mini span { font-size: 11.5px; color: var(--muted); }
+.inv-fields select, .inv-fields input { min-height: 38px; padding: 6px 8px; font-size: 13.5px; }
+.inv-fields .x { padding-bottom: 8px; }
+.sec-head .num small { font-size: 12px; color: var(--muted); }
+/* Insights: Wealth */
+.wealth .chart-card > .k { display: block; font-size: 13px; color: var(--muted); }
+.wealth-big { display: block; font-family: Newsreader, Georgia, serif; font-size: 40px; line-height: 1.1; letter-spacing: -0.02em; margin: 4px 0 16px; color: var(--ink); }
+.wealth-bar { margin: 0 0 16px; }
+.wealth .facts { margin-top: 14px; }
+.ef-card { margin-top: 14px; }
+.ef-top { display: flex; justify-content: space-between; align-items: baseline; }
+.ef-top .k { font-size: 13px; color: var(--muted); }
+.ef-top .v { font-family: Newsreader, Georgia, serif; font-size: 24px; color: var(--ink); }
+.ef-card .meter { margin: 12px 0 10px; }
+.ef-card .d { font-size: 13.5px; color: var(--ink-2); line-height: 1.45; margin: 0; }
+#projBox { margin-top: 14px; }
+.proj-head .k { display: block; font-size: 13px; color: var(--muted); }
+.proj-big { display: block; font-family: Newsreader, Georgia, serif; font-size: 34px; line-height: 1.15; color: var(--accent); margin: 2px 0 2px; }
+.proj-head .d { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+.proj-head .d b { color: var(--accent); font-weight: 650; }
+.w-put { fill: color-mix(in srgb, var(--fill) 38%, transparent); }
+.w-grow { fill: color-mix(in srgb, var(--accent) 26%, transparent); }
+.w-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.sw-put { background: color-mix(in srgb, var(--fill) 55%, var(--surface)); }
+.proj-controls { margin-top: 14px; display: grid; gap: 12px; }
+.proj-controls .field span b { color: var(--ink); font-weight: 650; }
+.proj-controls input[type="range"] { width: 100%; accent-color: var(--accent); min-height: 32px; padding: 0; background: none; border: 0; }
+.proj-controls .chips .chip { height: 36px; padding: 0 12px; font-size: 13px; }
+@media (max-width: 380px) { .inv-fields { grid-template-columns: 1fr 1fr; } .inv-fields .x { justify-self: end; } }
