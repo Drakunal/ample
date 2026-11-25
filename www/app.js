@@ -70,31 +70,15 @@
       feesLabel: k.feesLabel || 'One-time extra costs', rate: k.rate ?? 9, years: k.years ?? 5,
     };
   };
-  const defaults = () => {
-    const it = (name, group, planned, fixed) => ({ id: uid(), name, group, planned, fixed, from: thisMonth(), until: null, hist: [{ from: thisMonth(), amount: planned }] });
-    return {
-      version: 2,
-      created: thisMonth(),
-      incomes: [{ from: thisMonth(), amount: 140000 }],
-      items: [
-        it('Home', 'needs', 20000, true),
-        it('Rent share', 'needs', 15750, true),
-        it('Groceries (your share)', 'needs', 7000, false),
-        it('Office commute and food', 'needs', 6750, false),
-        it('Recharge and wifi', 'needs', 3000, true),
-        it('Medical', 'needs', 3000, false),
-        it('Water and electricity', 'needs', 2000, true),
-        it('Putku', 'needs', 2000, true),
-        it('Term insurance', 'needs', 1183, true),
-        it('Clothes and shopping', 'wants', 5000, false),
-        it('Eating out', 'wants', 3500, false),
-        it('Toys and Xbox', 'wants', 2000, false),
-        it('Gifts', 'wants', 1000, false),
-      ],
-      entries: [],
-      goals: [],
-    };
-  };
+  // A fresh start is empty: the user adds their own take-home, costs and goals.
+  const defaults = () => ({
+    version: 2,
+    created: thisMonth(),
+    incomes: [{ from: thisMonth(), amount: 0 }],
+    items: [],
+    entries: [],
+    goals: [],
+  });
   const base = s => s && Array.isArray(s.items) && Array.isArray(s.entries) && Array.isArray(s.incomes);
   const valid = s => base(s) && ((s.version === 1 && s.fund && Array.isArray(s.fund.moves) && s.goal) || (s.version === 2 && Array.isArray(s.goals)));
   // Version 1 had a single house fund. It becomes a House goal if it was ever used.
