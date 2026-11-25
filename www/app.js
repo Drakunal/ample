@@ -730,7 +730,7 @@
       </section>`;
     };
     return `
-      <header class="top rv"><div><h1>Plan</h1><p>Your monthly budget. Everything here is editable.</p></div></header>
+      <header class="top rv"><div><h1>Plan</h1><p>Your monthly budget. Everything here is editable. <button class="link inline-link" data-act="tour-start">Take the tour</button></p></div></header>
       <section class="pane rv" style="--i:1">
         <h2>Take-home</h2>
         <p>Add a line when your salary changes. Each amount applies from its month on.</p>
@@ -1441,7 +1441,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
@@ -1532,7 +1532,8 @@
   if (Cap && Cap.Plugins && Cap.Plugins.App) {
     const App = Cap.Plugins.App;
     App.addListener('backButton', () => {
-      if (sheet.classList.contains('open')) closeSheet();
+      if (document.body.classList.contains('touring')) endTour();
+      else if (sheet.classList.contains('open')) closeSheet();
       else if (view === 'goals' && goalId) { goalId = null; render(true, -1); }
       else if (backTo && view === 'activity') go(backTo);
       else if (view !== 'home') go('home');
@@ -1577,7 +1578,7 @@
   // Swipe left or right anywhere on a page to move between tabs.
   (() => {
     let x0 = null, y0 = 0, t0 = 0;
-    const blocked = el => el.closest('input, textarea, select, #fItems, .filters, .chips, .seg, .chart-svg, .flow, .split, .sheet') || (view === 'goals' && goalId === 'new');
+    const blocked = el => document.body.classList.contains('touring') || el.closest('input, textarea, select, #fItems, .filters, .chips, .seg, .chart-svg, .flow, .split, .sheet') || (view === 'goals' && goalId === 'new');
     const mainEl = $('#main');
     let dragging = false;
     document.addEventListener('touchmove', e => {
@@ -1654,7 +1655,75 @@
     autoBackup();
   }
 
+  /* ================= first-run tour ================= */
+  const TOUR_KEY = 'nest.tourDone';
+  const TOUR = [
+    { title: 'Welcome to Nest', text: 'Plan your month, log spends in seconds, and watch your savings grow toward the things you want. Here is a quick look around.' },
+    { title: 'Start with your plan', text: 'In Plan, add your monthly take-home, then your fixed costs like rent and bills, and your variable costs like groceries and eating out.', target: '[data-nav] [data-view="plan"]' },
+    { title: 'Log a spend in seconds', text: 'Tap Add spend, type the amount and pick what it was for. You can also long-press the Nest icon, or add the Add spend tile to your quick settings.', target: '.fab, .rail-add' },
+    { title: 'See how the month is going', text: 'Home shows what you are on track to save and how much you can still spend each day. Tap Pay when a fixed cost goes out.', target: '.hero' },
+    { title: 'Goals, insights and backups', text: 'Save toward a house, a car or a trip in Goals, and see your patterns in Insights. Swipe left or right to move between tabs. Nest backs itself up to Documents/Nest.', target: '[data-nav] [data-view="goals"]' },
+  ];
+  let tourAt = -1;
+  const visibleEl = sel => [...document.querySelectorAll(sel)].find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; });
+  function startTour() {
+    if (sheet.classList.contains('open')) closeSheet();
+    if (view !== 'home') { view = 'home'; goalId = null; render(true); }
+    window.scrollTo(0, 0);
+    document.body.classList.remove('scrolled');
+    let el = $('#tour');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'tour'; el.className = 'tour'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'tourTitle');
+      el.innerHTML = '<div class="tour-spot" aria-hidden="true"></div><div class="tour-card"><p class="tour-step"></p><h2 id="tourTitle"></h2><p class="tour-text"></p><div class="tour-actions"><button class="link tour-skip" data-act="tour-skip">Skip</button><span class="tour-dots" aria-hidden="true"></span><button class="primary" data-act="tour-next">Next</button></div></div>';
+      document.body.appendChild(el);
+    }
+    document.body.classList.add('touring');
+    $('.app').inert = true; $('.tabbar').inert = true; $('.fab').inert = true;
+    tourAt = 0; showStep();
+  }
+  function showStep() {
+    const step = TOUR[tourAt], el = $('#tour'), card = el.querySelector('.tour-card'), spot = el.querySelector('.tour-spot');
+    el.querySelector('.tour-step').textContent = `${tourAt + 1} of ${TOUR.length}`;
+    el.querySelector('#tourTitle').textContent = step.title;
+    el.querySelector('.tour-text').textContent = step.text;
+    el.querySelector('.tour-dots').innerHTML = TOUR.map((_, k) => `<i class="${k === tourAt ? 'on' : ''}"></i>`).join('');
+    el.querySelector('[data-act="tour-next"]').textContent = tourAt === TOUR.length - 1 ? 'Set up my plan' : 'Next';
+    el.querySelector('.tour-skip').hidden = tourAt === TOUR.length - 1;
+    const t = step.target && visibleEl(step.target);
+    card.style.top = card.style.bottom = '';
+    card.classList.remove('center');
+    el.classList.toggle('no-target', !t);
+    if (!t) { card.classList.add('center'); spot.style.opacity = '0'; }
+    else {
+      const r = t.getBoundingClientRect(), pad = 8;
+      Object.assign(spot.style, { opacity: '1', left: `${r.left - pad}px`, top: `${r.top - pad}px`, width: `${r.width + pad * 2}px`, height: `${r.height + pad * 2}px` });
+      if (r.top + r.height / 2 > window.innerHeight / 2) card.style.bottom = `${window.innerHeight - r.top + pad + 14}px`;
+      else card.style.top = `${r.bottom + pad + 14}px`;
+    }
+    card.classList.remove('in'); void card.offsetWidth; card.classList.add('in');
+    setTimeout(() => { const b = el.querySelector('[data-act="tour-next"]'); if (b) b.focus({ preventScroll: true }); }, 60);
+  }
+  function endTour(toPlan) {
+    const el = $('#tour'); if (!el) return;
+    try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) { /* ignore */ }
+    document.body.classList.remove('touring');
+    $('.app').inert = false; $('.tabbar').inert = false; $('.fab').inert = false;
+    el.remove(); tourAt = -1;
+    if (toPlan) go('plan');
+  }
+  actions['tour-start'] = () => startTour();
+  actions['tour-skip'] = () => endTour(false);
+  actions['tour-next'] = () => { haptic(); if (tourAt >= TOUR.length - 1) endTour(true); else { tourAt++; showStep(); } };
+  window.addEventListener('resize', () => { if (tourAt >= 0) showStep(); });
+  document.addEventListener('keydown', e => { if (tourAt >= 0 && e.key === 'Escape') { e.stopPropagation(); endTour(false); } }, true);
+  // First run only: nothing saved yet and the tour not seen on this device.
+  function maybeTour() {
+    let done = false; try { done = localStorage.getItem(TOUR_KEY) === '1'; } catch (e) { /* ignore */ }
+    if (!done && !S.items.length && !S.entries.length && !S.goals.length) setTimeout(startTour, 500);
+  }
+
   render(true);
   if (bootFellBack && unreadableRaw()) setTimeout(() => toast('Some saved data could not be read. See Plan, Backup.'), 600);
-  reconcile();
+  reconcile().finally(maybeTour);
 })();

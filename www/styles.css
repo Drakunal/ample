@@ -964,3 +964,35 @@ body[data-view="home"] .callout + .section { margin-top: 44px; }
 .sheet-panel:has(#fNote:focus) #fItems,
 .sheet-panel:has(#fNote:focus) .when .chips { display: none; }
 .sheet-panel:has(#fNote:focus) .amount { padding-top: 0; }
+
+/* ================= first-run tour ================= */
+.tour { position: fixed; inset: 0; z-index: 80; }
+.tour.no-target { background: rgba(8, 12, 14, .62); }
+.tour-spot {
+  position: fixed; border-radius: 18px; pointer-events: none;
+  box-shadow: 0 0 0 200vmax rgba(8, 12, 14, .62), 0 0 0 2px var(--accent);
+  transition: left .4s var(--ease), top .4s var(--ease), width .4s var(--ease), height .4s var(--ease), opacity .25s;
+}
+.tour-card {
+  position: fixed; left: var(--gut, 16px); right: var(--gut, 16px); max-width: 420px; margin: 0 auto;
+  background: var(--surface); border-radius: var(--r-l, 22px); padding: 20px 20px 14px;
+  box-shadow: 0 0 0 1px var(--line), 0 18px 40px -18px rgba(0, 0, 0, .55);
+}
+.tour-card.center { top: 50%; transform: translateY(-50%); }
+.tour-card.in { animation: tourIn .38s var(--ease) both; }
+.tour-card.center.in { animation-name: tourInCenter; }
+@keyframes tourIn { from { opacity: 0; transform: translateY(8px); } }
+@keyframes tourInCenter { from { opacity: 0; transform: translateY(calc(-50% + 8px)); } }
+.tour-step { font-size: 12.5px; color: var(--muted); margin: 0 0 6px; font-variant-numeric: tabular-nums; }
+.tour-card h2 { font-family: Newsreader, Georgia, serif; font-size: 23px; font-weight: 500; letter-spacing: -0.01em; margin: 0 0 8px; color: var(--ink); }
+.tour-text { font-size: 15px; line-height: 1.5; color: var(--ink-2); margin: 0 0 16px; }
+.tour-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tour-actions .primary { min-height: 44px; padding: 0 20px; border-radius: 999px; }
+.tour-skip { color: var(--muted); min-height: 44px; }
+.tour-skip[hidden] { display: inline-block; visibility: hidden; }
+.tour-dots { display: flex; gap: 6px; }
+.tour-dots i { width: 6px; height: 6px; border-radius: 3px; background: var(--line-2); transition: width .3s var(--ease), background .3s; }
+.tour-dots i.on { width: 18px; background: var(--accent); }
+.inline-link { display: inline; min-height: 0; padding: 0; font-size: inherit; }
+body.touring .fab { transform: none !important; opacity: 1 !important; }
+@media (prefers-reduced-motion: reduce) { .tour-card.in { animation: none; } .tour-spot { transition: none; } }
