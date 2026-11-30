@@ -1112,3 +1112,12 @@ div.callout.slim.ahead { cursor: default; }
 /* Add spend sheet: a way out for loans */
 .lend-link { align-self: flex-start; font-size: 13.5px; margin: -6px 0 -4px; padding: 4px 0; }
 .lend-link[hidden], .sheet-panel:has(#fNote:focus) .lend-link { display: none; }
+
+/* Home: tap the big number for how it is worked out */
+.hero-head { display: block; width: 100%; background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.hero-head .eyebrow { display: inline-flex; align-items: center; gap: 6px; }
+.hero-head .info { width: 15px; height: 15px; opacity: .65; }
+.hero-head:active .big { opacity: .85; }
+.hero-tip { position: relative; margin: -2px 0 4px; padding: 10px 14px; border-radius: 14px; background: var(--sunk); color: var(--ink-2); font-size: 13.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.hero-tip::before { content: ""; position: absolute; top: -6px; left: 22px; width: 12px; height: 12px; background: inherit; transform: rotate(45deg); border-radius: 2px; }
+.hero-tip[hidden] { display: none; }

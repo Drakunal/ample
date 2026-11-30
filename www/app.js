@@ -465,6 +465,7 @@
       <button data-act="next" aria-label="Next month" ${viewMonth >= maxView() ? 'disabled' : ''}>${chev('M6 3.5L10.5 8 6 12.5')}</button>
     </div>`;
   let justPaid = null;
+  let heroTip = false;   // the explanation under Home's big number, shown on tap
   let justAdded = null;   // { id, itemId } of the spend just logged, for a brief highlight
   const disclose = (key, title, body, i) => `
     <section class="disclose rv ${open[key] ? 'open' : ''}" style="--i:${i}" data-key="${key}">
@@ -492,20 +493,26 @@
     for (const [cls, v] of outs) { bar += seg(cls, Math.min(v, Math.max(room, 0))); room -= v; }
     bar += leftOver > 0 ? seg('save', leftOver) : seg('over', Math.max(outTotal - avail, 0));
     const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, invested ${inr(investing)}${mm.lent ? `, lent ${inr(mm.lent)}` : ''}, ${leftOver < 0 ? `short by ${inr(-leftOver)}` : `left over ${inr(leftOver)}`}">${bar}</div>`;
-    const outBits = [investing ? `${inr(investing)} into investments` : '', mm.lent ? `${inr(mm.lent)} lent` : ''].filter(Boolean).join(' and ');
-    const sub = leftOver < 0
-      ? (st.closed
-        ? `${mn}'s spending${outBits ? `, ${outBits}` : ''} came to ${inr(-leftOver)} more than your income.`
-        : `Your plan for ${mn} is ${inr(-leftOver)} more than ${mm.back ? `the ${inr(avail)} coming in` : `your ${inr(avail)} income`}. Spend or invest less, or tap an amount below to change it for this month.`)
-      : st.closed
-        ? `Left from ${mn}'s ${inr(st.income)} income after ${inr(st.spent)} of spending${outBits ? ` and ${outBits}` : ''}.`
-        : `What should still be in your account when ${mn} ends, after ${inr(st.committed)} of spending${outBits ? ` and ${outBits}` : ''}.`;
+    // The explanation stays out of the way: tap the number to see it.
+    const invDoneM = sum(invs, v => invIn(v.id, viewMonth));
+    const goneOut = st.spent + invDoneM + mm.lent, morePlanned = st.left + Math.max(investing - invDoneM, 0);
+    const fix = leftOver < 0 ? ` Cut ${inr(-leftOver)} to make the month fit.` : '';
+    const tip = (st.closed
+      ? (leftOver < 0 ? `${mn}'s spending and investing came to ${inr(-leftOver)} more than your income.` : `Left from ${mn}'s ${inr(st.income)} income.`)
+      : ahead
+        ? `${goneOut ? `${inr(goneOut)} paid early for ${mn}.` : `Nothing paid for ${mn} yet.`} The month starts on 1 ${mn.slice(0, 3)}.${fix}`
+        : `Of ${inr(st.income)} income, ${inr(goneOut)} has gone out. ${inr(morePlanned)} more is planned.${fix}`)
+      + (mm.back ? ` Includes ${inr(mm.back)} paid back to you.` : '');
+    const label = st.closed ? 'Left over' : 'Left at month end';
+    const info = '<svg class="info" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="5" r=".9" fill="currentColor"/></svg>';
 
     const hero = `
       <section class="hero rv" style="--i:${i++}">
-        <span class="eyebrow">${st.closed ? 'Left over' : 'Left at month end'}</span>
-        <span class="big ${leftOver < 0 ? 'neg' : ''}">${num(leftOver, 'h-left')}</span>
-        <span class="sub">${sub}${mm.back ? ` Includes ${inr(mm.back)} paid back to you.` : ''}</span>
+        <button class="hero-head" data-act="hero-tip" aria-expanded="${heroTip}" aria-controls="heroTip" aria-label="${label}: ${inr(leftOver)}. Tap for how this is worked out">
+          <span class="eyebrow">${label}${info}</span>
+          <span class="big ${leftOver < 0 ? 'neg' : ''}">${num(leftOver, 'h-left')}</span>
+        </button>
+        <p class="hero-tip" id="heroTip" role="note" ${heroTip ? '' : 'hidden'}>${tip}</p>
         ${flow}
         <div class="stats four">
           <div><span class="k"><i class="sw-spent"></i>Spent</span><span class="v">${inr(st.spent)}</span></div>
@@ -537,8 +544,6 @@
       const nm = nextMonth(), earlyPaid = stats(nm).spent, earlyInv = sum(S.contribs.filter(c => c.date.slice(0, 7) === nm), c => c.amount);
       if (earlyPaid + earlyInv > 0) callout += `<button class="callout slim ahead go rv" style="--i:${i++}" data-act="next" aria-label="${inr(earlyPaid + earlyInv)} already logged for ${mName(nm)}. Open ${mName(nm)}"><p><b>${inr(earlyPaid + earlyInv)}</b> already logged for ${mName(nm)}. It counts there, not in ${mName(thisMonth())}.</p>${chev('M6 3.5L10.5 8 6 12.5')}</button>`;
       if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p>${st.other >= st.overBy ? `<b>${inr(st.other)}</b> spent outside your plan` : `<b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}`}. It comes out of what you save.</p></div>`;
-    } else if (ahead) {
-      callout = `<div class="callout slim ahead rv" style="--i:${i++}"><p>Paying ${mName(viewMonth)}'s bills early? Tap <b>Pay</b> here, or add a spend: it is dated 1 ${mName(viewMonth).slice(0, 3)} and counts toward ${mName(viewMonth)}.</p></div>`;
     } else if (st.overBy > 0) {
       callout = `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> went over budget in ${mName(viewMonth)}${st.other ? `, including ${inr(st.other)} not in your plan` : ''}.</p></div>`;
     }
@@ -1651,6 +1656,7 @@
 
   const actions = {
     nav: t => go(t.dataset.view),
+    'hero-tip': () => { heroTip = !heroTip; haptic(); const p = $('#heroTip'), h = $('.hero-head'); if (p) p.hidden = !heroTip; if (h) h.setAttribute('aria-expanded', String(heroTip)); },
     'open-lent': () => { haptic(); openLent(); },
     'recv-home': t => { haptic(); openLent({ recv: t.dataset.id }); },
     'lent-back': () => lentBack(),
@@ -1896,7 +1902,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['hero-tip', 'pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
