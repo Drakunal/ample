@@ -134,14 +134,14 @@ main {
 /* tab bar: text tabs with a sliding pill */
 .tabbar {
   position: fixed; inset: auto 0 0 0; z-index: 20;
-  display: grid; grid-template-columns: repeat(6, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   height: calc(var(--tabbar) + var(--sab)); padding: 0 8px var(--sab);
   background: var(--bar-bg);
   -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
   border-top: 1px solid var(--line);
 }
 .tabbar::before {
-  content: ""; position: absolute; left: 12px; top: 12px; height: 40px; width: calc((100% - 16px) / 6 - 8px);
+  content: ""; position: absolute; left: 12px; top: 12px; height: 40px; width: calc((100% - 16px) / 5 - 8px);
   background: var(--sunk); border-radius: 999px;
   transform: translateX(calc(var(--idx, 0) * (100% + 8px)));
   transition: transform .45s var(--spring);
@@ -151,7 +151,7 @@ main {
   display: flex; align-items: center; justify-content: center; height: var(--tabbar); padding: 0 2px;
   transition: color .25s;
 }
-@media (max-width: 375px) { .tabbar button { font-size: 12px; } }
+@media (max-width: 375px) { .tabbar button { font-size: 12.5px; } }
 .tabbar button:active { color: var(--ink); }
 .tabbar button[aria-current="page"] { color: var(--ink); font-weight: 620; }
 
@@ -1103,3 +1103,12 @@ div.callout.slim.ahead { cursor: default; }
 .recv .chips, .lend-form .chips { gap: 6px; }
 .lend-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
 .lend-new { margin-bottom: 16px; }
+
+/* Lent on Home */
+.sec-link { width: 100%; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.sec-link .aside { display: inline-flex; align-items: center; gap: 4px; }
+.pay.got { display: inline-flex; align-items: center; gap: 4px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.pay.got svg { width: 14px; height: 14px; }
+/* Add spend sheet: a way out for loans */
+.lend-link { align-self: flex-start; font-size: 13.5px; margin: -6px 0 -4px; padding: 4px 0; }
+.lend-link[hidden], .sheet-panel:has(#fNote:focus) .lend-link { display: none; }
