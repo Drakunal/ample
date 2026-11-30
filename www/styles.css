@@ -1067,3 +1067,6 @@ div.callout.slim.ahead { cursor: default; }
 .callout.slim.ahead p b { color: var(--ink-2); font-weight: 700; }
 .up-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--ink-2); border: 1px solid currentColor; opacity: .8; }
 .chip[hidden] { display: none; }
+/* Date chips stay on one row, including "1 Dec" in the last week of the month */
+.when .chips.tight { flex-wrap: nowrap; gap: 6px; }
+.when .chips.tight .chip { flex: 1 1 auto; justify-content: center; padding: 0 10px; }
