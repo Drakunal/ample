@@ -1091,7 +1091,12 @@
         <div class="flow wealth-bar" role="img" aria-label="${rows.map(x => `${esc(x.v.name)} ${inr(x.value)}`).join(', ')}">
           ${rows.map((x, k) => x.value > 0 ? `<i style="width:${x.value / Math.max(t.total, 1) * 100}%;background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>` : '').join('')}
         </div>
-        <div class="mix-rows">${rows.map((x, k) => `<div><span class="k"><i style="background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>${esc(x.v.name)}${x.v.goalId && goalOf(x.v.goalId) ? ` <small class="for-goal">for ${esc(goalOf(x.v.goalId).name)}</small>` : ''}${(() => { const o = sum(S.loans.filter(l => l.from === x.v.id), outOf); return o > 0 ? ` <small class="for-goal">${inr(o)} lent out</small>` : ''; })()}</span><b class="num">${inr(x.value)}</b><small>${pct(x.value, t.total)}%</small></div>`).join('')}</div>
+        <div class="mix-rows">${rows.map((x, k) => {
+          // Name, amount and share on one line; what it is for and what is lent out underneath.
+          const g = x.v.goalId && goalOf(x.v.goalId), lentOut = sum(S.loans.filter(l => l.from === x.v.id), outOf);
+          const meta = [g && g.name.trim().toLowerCase() !== x.v.name.trim().toLowerCase() ? `for ${esc(g.name)}` : '', lentOut > 0 ? `${inr(lentOut)} lent out` : ''].filter(Boolean).join(' · ');
+          return `<div class="wrow"><div class="wrow-top"><span class="k"><i style="background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i><span class="wname">${esc(x.v.name)}</span></span><b class="num">${inr(x.value)}</b><small>${pct(x.value, t.total)}%</small></div>${meta ? `<p class="wrow-meta">${meta}</p>` : ''}</div>`;
+        }).join('')}</div>
       </div>
       <div class="facts">
         <div class="fact"><span class="k">Going in each month</span><span class="v">${inr(t.monthly)}</span><span class="d">across ${plural(S.invest.filter(v => invMonthly(v, thisMonth()) > 0).length, 'investment')}</span></div>
