@@ -3,12 +3,12 @@
 These findings come from the UX review on 30 Nov 2026, which scored the app 6.5/10. Tick items off as they ship.
 
 ## Do now (affects daily use)
-- [ ] **Home numbers agree.**
+- [x] **Home numbers agree.**
   - "Invested" shows only what is actually invested, with "₹X still to invest" beside it.
   - The tip under the big number splits "to spend" and "to invest".
   - "Left to spend per day" is ₹0 when the month is already over budget.
   - Drop the "Left over" stat, which repeats the hero, so the grid stays at four.
-- [ ] **Each tab opens on the current month.** Stepping to December on Home must not leave Activity or Insights on December.
+- [x] **Each tab opens on the current month.** Stepping to December on Home must not leave Activity or Insights on December.
 
 ## Polish (when convenient)
 - [ ] **Add spend sheet:** item chips wrap instead of scrolling sideways, "Other" is always visible, and fixed costs come last.

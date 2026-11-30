@@ -486,24 +486,24 @@
     // so the big number is what is actually left at the end of the month.
     const mm = monthMoney(viewMonth), investing = mm.investing, leftOver = mm.left, mn = mName(viewMonth);
     const invs = invFor(viewMonth);
+    const invDoneM = sum(invs, v => invIn(v.id, viewMonth)), toInvest = Math.max(investing - invDoneM, 0);
     const avail = st.income + mm.back;
-    const outs = [['spent', st.spent], ['planned', st.left], ['invest', investing], ['lent', mm.lent]];
+    const outs = [['spent', st.spent], ['planned', st.left], ['invest', invDoneM], ['invest-plan', toInvest], ['lent', mm.lent]];
     const outTotal = sum(outs, o => o[1]);
     const scale = Math.max(avail, outTotal, 1);
     const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
     let room = avail, bar = '';
     for (const [cls, v] of outs) { bar += seg(cls, Math.min(v, Math.max(room, 0))); room -= v; }
     bar += leftOver > 0 ? seg('save', leftOver) : seg('over', Math.max(outTotal - avail, 0));
-    const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, invested ${inr(investing)}${mm.lent ? `, lent ${inr(mm.lent)}` : ''}, ${leftOver < 0 ? `short by ${inr(-leftOver)}` : `left over ${inr(leftOver)}`}">${bar}</div>`;
+    const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still to spend ${inr(st.left)}, invested ${inr(invDoneM)}, still to invest ${inr(toInvest)}${mm.lent ? `, lent ${inr(mm.lent)}` : ''}, ${leftOver < 0 ? `short by ${inr(-leftOver)}` : `left over ${inr(leftOver)}`}">${bar}</div>`;
     // The explanation stays out of the way: tap the number to see it.
-    const invDoneM = sum(invs, v => invIn(v.id, viewMonth));
     const goneOut = st.spent + invDoneM + mm.lent, morePlanned = st.left + Math.max(investing - invDoneM, 0);
     const fix = leftOver < 0 ? ` Cut ${inr(-leftOver)} to make the month fit.` : '';
     const tip = (st.closed
       ? (leftOver < 0 ? `${mn}'s spending and investing came to ${inr(-leftOver)} more than your income.` : `Left from ${mn}'s ${inr(st.income)} income.`)
       : ahead
         ? `${goneOut ? `${inr(goneOut)} paid early for ${mn}.` : `Nothing paid for ${mn} yet.`} The month starts on 1 ${mn.slice(0, 3)}.${fix}`
-        : `Of ${inr(st.income)} income, ${inr(goneOut)} has gone out. ${inr(morePlanned)} more is planned.${fix}`)
+        : `Of ${inr(st.income)} income, ${inr(goneOut)} has gone out${mm.lent ? `, including ${inr(mm.lent)} lent` : ''}. ${st.left || toInvest ? `${inr(st.left)} more to spend${toInvest ? ` and ${inr(toInvest)} to invest` : ''}.` : 'Nothing more is planned.'}${fix}`)
       + (mm.back ? ` Includes ${inr(mm.back)} paid back to you.` : '');
     const label = st.closed ? 'Left over' : 'Left at month end';
     const info = '<svg class="info" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="5" r=".9" fill="currentColor"/></svg>';
@@ -518,10 +518,9 @@
         ${flow}
         <div class="stats four">
           <div><span class="k"><i class="sw-spent"></i>Spent</span><span class="v">${inr(st.spent)}</span></div>
-          ${st.closed ? '' : `<div><span class="k"><i class="sw-plan"></i>Still planned</span><span class="v">${inr(st.left)}</span></div>`}
-          <div><span class="k"><i class="sw-invest"></i>Invested</span><span class="v">${inr(investing)}</span></div>
-          ${mm.lent ? `<div><span class="k"><i class="sw-lent"></i>Lent this month</span><span class="v">${inr(mm.lent)}</span></div>` : ''}
-          <div><span class="k"><i class="${leftOver < 0 ? 'sw-over' : 'sw-save'}"></i>Left over</span><span class="v ${leftOver < 0 ? 'over-t' : ''}">${inr(leftOver)}</span></div>
+          ${st.closed ? '' : `<div><span class="k"><i class="sw-plan"></i>Still to spend</span><span class="v">${inr(st.left)}</span></div>`}
+          <div><span class="k"><i class="sw-invest"></i>Invested</span><span class="v">${inr(invDoneM)}</span></div>
+          ${st.closed || !toInvest ? '' : `<div><span class="k"><i class="sw-invest-plan"></i>Still to invest</span><span class="v">${inr(toInvest)}</span></div>`}
         </div>
       </section>`;
 
@@ -546,7 +545,7 @@
       callout = `<div class="callout rv" style="--i:${i++}"><span class="k">Left to spend per day</span><strong>${inr(spendable / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(spendable)}</b> left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
       const nm = nextMonth(), earlyPaid = stats(nm).spent, earlyInv = sum(S.contribs.filter(c => c.date.slice(0, 7) === nm), c => c.amount);
       if (earlyPaid + earlyInv > 0) callout += `<button class="callout slim ahead go rv" style="--i:${i++}" data-act="next" aria-label="${inr(earlyPaid + earlyInv)} already logged for ${mName(nm)}. Open ${mName(nm)}"><p><b>${inr(earlyPaid + earlyInv)}</b> already logged for ${mName(nm)}. It counts there, not in ${mName(thisMonth())}.</p>${chev('M6 3.5L10.5 8 6 12.5')}</button>`;
-      if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p>${st.other >= st.overBy ? `<b>${inr(st.other)}</b> spent outside your plan` : `<b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}`}. It comes out of what you save.</p></div>`;
+      if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p>${st.other >= st.overBy ? `<b>${inr(st.other)}</b> spent outside your plan` : `<b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}`}. The daily amount above already allows for it.</p></div>`;
     } else if (st.overBy > 0) {
       callout = `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> went over budget in ${mName(viewMonth)}${st.other ? `, including ${inr(st.other)} not in your plan` : ''}.</p></div>`;
     }
@@ -1394,8 +1393,11 @@
     try { renderSide(); } catch (err) { console.error(err); }
     if (view === 'plan') loadBackupStatus();
   }
-  function go(v) {
+  // A tab opens on the current month, so a month picked elsewhere never follows you around.
+  // Going back to where a jump came from (keep) leaves the month as it was.
+  function go(v, keep = false) {
     backTo = null;
+    if (!keep && v !== view) { viewMonth = thisMonth(); selectedDow = -1; }
     if (v === view) {
       if (v === 'goals' && goalId) { goalId = null; window.scrollTo(0, 0); render(true, -1); return; }
       window.scrollTo({ top: 0, behavior: 'smooth' }); return;
@@ -1986,7 +1988,7 @@
       if (document.body.classList.contains('touring')) endTour();
       else if (sheet.classList.contains('open')) closeSheet();
       else if (view === 'goals' && goalId) { goalId = null; render(true, -1); }
-      else if (backTo && view === 'activity') go(backTo);
+      else if (backTo && view === 'activity') go(backTo, true);
       else if (view === 'lent' && (lendForm || recvFor)) { lendForm = null; recvFor = null; render(); }
       else if (view === 'lent') lentBack();
       else if (view !== 'home') go('home');

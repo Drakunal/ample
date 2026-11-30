@@ -1128,3 +1128,7 @@ div.callout.slim.ahead { cursor: default; }
 .seg button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 640; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .ins-strip { margin: 0 2px 20px; font-size: 15px; color: var(--ink-2); line-height: 1.45; }
 .ins-strip b { color: var(--ink); font-weight: 680; font-variant-numeric: tabular-nums; }
+
+/* Home: investing still to do is hatched, like spending still to do */
+.flow .invest-plan, .sw-invest-plan { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--accent) 62%, var(--ink)) 0 2px, transparent 2px 5px), color-mix(in srgb, var(--accent) 28%, transparent); }
+.sw-invest-plan { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 62%, var(--ink)); }
