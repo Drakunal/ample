@@ -1102,3 +1102,4 @@ div.callout.slim.ahead { cursor: default; }
 .recv { display: flex; flex-direction: column; gap: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
 .recv .chips, .lend-form .chips { gap: 6px; }
 .lend-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+.lend-new { margin-bottom: 16px; }
