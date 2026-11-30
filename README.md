@@ -11,6 +11,7 @@
 
 - **Home** shows the current month: what you planned, what you've spent, what's left, and your fixed costs. Tap **Pay** on a fixed cost once it's paid. Before you pay or invest, you can change this month's amount.
 - **Add spend** opens a quick keypad sheet with item chips, Today or Yesterday or any date, and an optional note. You can also open it from the home screen shortcut or the Quick Settings tile.
+- **Bills paid early** count in the month they're for. Salary that lands on the last working day often pays next month's rent, so a spend can be dated up to the end of next month. In the last week of the month there's a "1 Dec"-style chip, and Home can step one month ahead to Pay or Invest for it. November shows how much is already paid toward December, and Activity marks those spends as Upcoming.
 - **Activity** lists every spend so you can edit or delete it, with multi-step undo.
 - **Plan** is where your budget lives:
   - **Income** sources.

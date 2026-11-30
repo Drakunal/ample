@@ -11,6 +11,9 @@
   const todayISO = () => isoOf(new Date());
   const daysAgoISO = n => { const d = new Date(); d.setDate(d.getDate() - n); return isoOf(d); };
   const thisMonth = () => todayISO().slice(0, 7);
+  // Spends can be dated into next month, for bills paid early out of a salary that lands before the 1st.
+  const nextMonth = () => { const d = new Date(); return isoOf(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7); };
+  const maxDayISO = () => { const d = new Date(); return isoOf(new Date(d.getFullYear(), d.getMonth() + 2, 0)); };
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const mIdx = k => { const [y, m] = k.split('-').map(Number); return y * 12 + m - 1; };
   const mKey = i => `${Math.floor(i / 12)}-${pad(i % 12 + 1)}`;
@@ -26,7 +29,7 @@
   const monthShort = k => isMonth(k) ? `${mName(k).slice(0, 3)} ${k.slice(0, 4)}` : 'far off';
   const daysInMonth = k => new Date(+k.slice(0, 4), +k.slice(5), 0).getDate();
   const shortDate = iso => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-  const relDay = iso => iso === todayISO() ? 'Today' : iso === daysAgoISO(1) ? 'Yesterday'
+  const relDay = iso => iso === todayISO() ? 'Today' : iso === daysAgoISO(1) ? 'Yesterday' : iso === daysAgoISO(-1) ? 'Tomorrow'
     : new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', ...(iso.slice(0, 4) !== todayISO().slice(0, 4) ? { year: 'numeric' } : {}) });
   const inr = n => { const a = Math.round(Math.abs(n)); return (n < 0 && a > 0 ? '-' : '') + '₹' + a.toLocaleString('en-IN'); };
   // Exact amounts keep paise when there are any, for spends the user typed.
@@ -423,9 +426,10 @@
   }
   const chev = d => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="${d}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const tick = '<svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M2.5 7.4l2.9 2.9 6.1-6.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const maxView = () => view === 'insights' ? thisMonth() : nextMonth();
   const stepper = () => `<div class="stepper">
       <button data-act="prev" aria-label="Previous month" ${viewMonth <= firstMonth() ? 'disabled' : ''}>${chev('M10 3.5L5.5 8l4.5 4.5')}</button>
-      <button data-act="next" aria-label="Next month" ${viewMonth >= thisMonth() ? 'disabled' : ''}>${chev('M6 3.5L10.5 8 6 12.5')}</button>
+      <button data-act="next" aria-label="Next month" ${viewMonth >= maxView() ? 'disabled' : ''}>${chev('M6 3.5L10.5 8 6 12.5')}</button>
     </div>`;
   let justPaid = null;
   let justAdded = null;   // { id, itemId } of the spend just logged, for a brief highlight
@@ -438,7 +442,7 @@
   /* ================= HOME ================= */
   function viewHome() {
     const st = stats(viewMonth);
-    const isNow = viewMonth === thisMonth();
+    const isNow = viewMonth === thisMonth(), ahead = viewMonth > thisMonth();
     const dLeft = isNow ? daysInMonth(viewMonth) - new Date().getDate() + 1 : 0;
     let i = 0;
 
@@ -462,11 +466,11 @@
 
     const hero = `
       <section class="hero rv" style="--i:${i++}">
-        <span class="eyebrow">${isNow ? 'On track to save' : 'Saved this month'}</span>
+        <span class="eyebrow">${st.closed ? 'Saved this month' : 'On track to save'}</span>
         <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${num(st.onTrack, 'h-save')}</span>
         <span class="sub">${st.onTrack < 0
           ? (st.closed ? `You spent ${inr(-st.onTrack)} more than your income` : `Your spends plus what is still planned come to ${inr(-st.onTrack)} more than your income`)
-          : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} income${isNow ? `, if the rest of ${mName(viewMonth)} goes to plan` : ''}${investing ? `. ${inr(investing)} of it goes into investments.` : ''}`}</span>
+          : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} income${isNow ? `, if the rest of ${mName(viewMonth)} goes to plan` : ahead ? `, if ${mName(viewMonth)} goes to plan` : ''}${investing ? `. ${inr(investing)} of it goes into investments.` : ''}`}</span>
         ${flow}
         <div class="stats">
           <div><span class="k"><i class="sw-spent"></i>Spent</span><span class="v">${inr(st.spent)}</span></div>
@@ -479,7 +483,11 @@
     if (isNow) {
       const spendable = Math.max(st.varLeft - st.overBy, 0);
       callout = `<div class="callout rv" style="--i:${i++}"><span class="k">Left to spend per day</span><strong>${inr(spendable / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(spendable)}</b> left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
+      const nm = nextMonth(), earlyPaid = stats(nm).spent, earlyInv = sum(S.contribs.filter(c => c.date.slice(0, 7) === nm), c => c.amount);
+      if (earlyPaid + earlyInv > 0) callout += `<button class="callout slim ahead rv" style="--i:${i++}" data-act="next"><p><b>${inr(earlyPaid + earlyInv)}</b> already ${earlyPaid && earlyInv ? 'paid or invested' : earlyInv ? 'invested' : 'paid'} toward ${mName(nm)}. It counts in ${mName(nm)}, not now.</p></button>`;
       if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p>${st.other >= st.overBy ? `<b>${inr(st.other)}</b> spent outside your plan` : `<b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}`}. It comes out of what you save.</p></div>`;
+    } else if (ahead) {
+      callout = `<div class="callout slim ahead rv" style="--i:${i++}"><p>Paying ${mName(viewMonth)}'s bills early? Tap <b>Pay</b> here, or add a spend: it is dated 1 ${mName(viewMonth).slice(0, 3)} and counts toward ${mName(viewMonth)}.</p></div>`;
     } else if (st.overBy > 0) {
       callout = `<div class="callout warn slim rv" style="--i:${i++}"><p><b>${inr(st.overBy)}</b> went over budget in ${mName(viewMonth)}${st.other ? `, including ${inr(st.other)} not in your plan` : ''}.</p></div>`;
     }
@@ -543,7 +551,7 @@
     const moved = sum(allMoves().filter(m => m.month === viewMonth), m => m.amount);
     const suggest = Math.max(st.onTrack - investing - moved, 0);   // money already going into investments is not offered again
     let fundBit = '';
-    if ((!isNow || dLeft <= 7) && suggest > 0) {
+    if ((st.closed || (isNow && dLeft <= 7)) && suggest > 0) {
       if (!S.goals.length) {
         fundBit = `<section class="nudge rv" style="--i:${i++}">
           <h2>Put ${mName(viewMonth)}'s savings toward something</h2>
@@ -567,7 +575,7 @@
     }
 
     return `
-      <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1><p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : 'Past month, still editable'}</p></div>${stepper()}</header>
+      <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1><p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : ahead ? 'Next month, for bills paid early' : 'Past month, still editable'}</p></div>${stepper()}</header>
       ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your income and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
       ${sec('Fixed costs', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
@@ -610,7 +618,7 @@
 
     const allBtn = !searchAll ? '<br><button class="secondary" data-act="toggle-scope" style="margin-top:16px">Search all months</button>' : '';
     const body = es.length ? `<div class="list days rv" style="--i:1">${Object.keys(days).map(d => `
-        <div class="day-sub"><span>${relDay(d)}</span><span class="num">${inrX(sum(days[d], e => e.amount))}</span></div>
+        <div class="day-sub"><span>${relDay(d)}${d > todayISO() ? ' <span class="up-tag">Upcoming</span>' : ''}</span><span class="num">${inrX(sum(days[d], e => e.amount))}</span></div>
         ${days[d].map(e => `<button class="entry ${justAdded && justAdded.id === e.id ? 'just' : ''}" data-act="edit" data-id="${e.id}">
           <span class="txt"><b>${esc(itemName(e.itemId))}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span>
           <span class="amt">${inrX(e.amount)}</span></button>`).join('')}`).join('')}</div>`
@@ -1025,6 +1033,7 @@
   }
 
   function viewInsights() {
+    if (viewMonth > thisMonth()) viewMonth = thisMonth();
     const st = stats(viewMonth);
     const isNow = viewMonth === thisMonth();
     const totalDays = daysInMonth(viewMonth);
@@ -1315,15 +1324,20 @@
     const on = box.querySelector('[aria-checked="true"]');
     if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
+  const chipDay = d => d === '0' ? todayISO() : d === 'next' ? `${nextMonth()}-01` : daysAgoISO(1);
   function renderDate() {
-    const t = todayISO(), y = daysAgoISO(1);
-    $$('[data-act="pick-date"]').forEach(b => b.setAttribute('aria-checked', String((b.dataset.d === '0' ? t : y) === sh.date)));
-    const other = sh.date !== t && sh.date !== y;
+    const t = todayISO(), y = daysAgoISO(1), n1 = chipDay('next');
+    // The "1 Dec" chip shows in the last week of the month, or when that date is already picked.
+    const nb = $('#fNextChip'), lastWeek = daysInMonth(thisMonth()) - new Date().getDate() < 7;
+    nb.hidden = !(lastWeek || sh.date === n1);
+    nb.textContent = `1 ${mName(nextMonth()).slice(0, 3)}`;
+    $$('[data-act="pick-date"]').forEach(b => b.setAttribute('aria-checked', String(chipDay(b.dataset.d) === sh.date)));
+    const other = sh.date !== t && sh.date !== y && !(sh.date === n1 && !nb.hidden);
     const dc = $('.date-chip');
     dc.classList.toggle('on', other);
     $('#fDateLabel').textContent = other ? shortDate(sh.date) : 'Other day';
     $('#fDate').value = sh.date;
-    $('#fDate').max = t;
+    $('#fDate').max = maxDayISO();
   }
   function fmtAmt(s) {
     if (!s) return '0';
@@ -1353,7 +1367,7 @@
   }
 
   const lastDayOf = k => `${k}-${pad(daysInMonth(k))}`;
-  const defaultDate = () => viewMonth === thisMonth() ? todayISO() : (viewMonth > thisMonth() ? todayISO() : lastDayOf(viewMonth));
+  const defaultDate = () => viewMonth === thisMonth() ? todayISO() : viewMonth > thisMonth() ? `${viewMonth}-01` : lastDayOf(viewMonth);
   function openSheet(itemId, entry, prefill) {
     const wasOpen = sheet.classList.contains('open');
     sh.editing = entry ? entry.id : null;
@@ -1389,7 +1403,7 @@
     e.preventDefault();
     const amount = toNum(sh.amt);
     if (amount <= 0 || !sh.item) { const a = $('#fAmount'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake'); haptic(); return; }
-    const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date > todayISO() ? todayISO() : sh.date;
+    const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date > maxDayISO() ? maxDayISO() : sh.date;
     const existing = sh.editing && S.entries.find(x => x.id === sh.editing);
     const before = JSON.stringify(S), monthBefore = viewMonth;
     if (existing) { Object.assign(existing, { itemId, amount, note, date }); delete existing.via; }
@@ -1431,7 +1445,7 @@
   $('#fDate').addEventListener('change', e => {
     const v = e.target.value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { renderDate(); return; }
-    if (v > todayISO()) { sh.date = todayISO(); toast('Spends can only be dated today or earlier'); }
+    if (v > maxDayISO()) { sh.date = maxDayISO(); toast(`Spends can be dated up to the end of ${mName(nextMonth())}`); }
     else sh.date = v;
     renderDate();
   });
@@ -1509,7 +1523,7 @@
   const actions = {
     nav: t => go(t.dataset.view),
     prev: () => { if (viewMonth <= firstMonth()) return; viewMonth = addMonths(viewMonth, -1); selectedDow = -1; haptic(); render(true, -1); },
-    next: () => { if (viewMonth < thisMonth()) { viewMonth = addMonths(viewMonth, 1); selectedDow = -1; haptic(); render(true, 1); } },
+    next: () => { if (viewMonth < maxView()) { viewMonth = addMonths(viewMonth, 1); selectedDow = -1; haptic(); render(true, 1); } },
     add: t => openSheet(t.dataset.item, null, toNum(t.dataset.amt || 0)),
     edit: t => { const e = S.entries.find(x => x.id === t.dataset.id); if (e) openSheet(null, e); },
     'sheet-close': () => closeSheet(),
@@ -1519,7 +1533,7 @@
     },
     key: t => pressKey(t.dataset.k),
     'pick-item': t => { sh.item = t.dataset.id; haptic(); t.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); $$('#fItems .chip').forEach(c => c.setAttribute('aria-checked', String(c.dataset.id === sh.item))); renderAmt(false); },
-    'pick-date': t => { sh.date = t.dataset.d === '0' ? todayISO() : daysAgoISO(1); haptic(); renderDate(); },
+    'pick-date': t => { sh.date = chipDay(t.dataset.d); haptic(); renderDate(); },
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
       const key = `b:${it.id}:${viewMonth}`;

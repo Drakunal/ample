@@ -1060,3 +1060,10 @@ html { scroll-padding-top: calc(var(--sat) + 72px); scroll-padding-bottom: 24px;
 .inv-fields .mini-wide { grid-column: auto; }
 .inv-fields select, .inv-fields input { height: 40px; min-height: 40px; box-sizing: border-box; }
 .inv-fields .x { grid-column: 1 / -1; justify-self: end; padding: 2px 0 4px; }
+
+/* Spends dated ahead, for bills paid early out of next month's money */
+.callout.slim.ahead { width: 100%; font: inherit; color: inherit; text-align: left; border: 0; cursor: pointer; }
+div.callout.slim.ahead { cursor: default; }
+.callout.slim.ahead p b { color: var(--ink-2); font-weight: 700; }
+.up-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--ink-2); border: 1px solid currentColor; opacity: .8; }
+.chip[hidden] { display: none; }
