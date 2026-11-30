@@ -99,6 +99,7 @@
     invest: [],
     contribs: [],
     sources: [],
+    loans: [],
   });
   const base = s => s && Array.isArray(s.items) && Array.isArray(s.entries) && Array.isArray(s.incomes);
   const valid = s => base(s) && ((s.version === 1 && s.fund && Array.isArray(s.fund.moves) && s.goal) || (s.version === 2 && Array.isArray(s.goals)));
@@ -178,6 +179,13 @@
       if (c.via === 'pay') o.via = 'pay';
       return o;
     });
+    // Money lent: where it came from, and each repayment with where it went.
+    s.loans = (Array.isArray(s.loans) ? s.loans : []).filter(l => l && isDay(l.date) && numOr(l.amount, 0) > 0).map(l => ({
+      id: String(l.id || uid()), name: String(l.name || 'Someone').slice(0, 40), amount: Math.min(l.amount, 1e12), date: l.date,
+      from: typeof l.from === 'string' && l.from ? l.from : 'cash', note: String(l.note || '').slice(0, 80), at: numOr(l.at, 0),
+      repays: (Array.isArray(l.repays) ? l.repays : []).filter(r => r && isDay(r.date) && numOr(r.amount, 0) > 0)
+        .map(r => ({ id: String(r.id || uid()), amount: Math.min(r.amount, 1e12), date: r.date, to: typeof r.to === 'string' && r.to ? r.to : 'cash', at: numOr(r.at, 0) })),
+    }));
     s.savedAt = numOr(s.savedAt, 0);
     s.version = 2;
     return s;
@@ -391,8 +399,24 @@
   const invFor = k => S.invest.filter(v => invActive(v, k)).map(v => Object.assign({}, v, { monthly: invMonthly(v, k) }));
   const invIn = (id, k) => sum(S.contribs.filter(c => c.invId === id && c.date.slice(0, 7) === k), c => c.amount);
   // What an investment holds now: the last value the user gave, plus what went in after that.
-  const invValue = v => v.base + sum(S.contribs.filter(c => c.invId === v.id && (c.at || 0) > v.baseAt), c => c.amount);
+  const invValue = v => v.base + sum(S.contribs.filter(c => c.invId === v.id && (c.at || 0) > v.baseAt), c => c.amount)
+    + sum(S.loans.flatMap(l => l.repays).filter(r => r.to === v.id && (r.at || 0) > v.baseAt), r => r.amount)
+    - sum(S.loans.filter(l => l.from === v.id && (l.at || 0) > v.baseAt), l => l.amount);
   const investPlanned = k => sum(invFor(k), v => v.monthly);
+  // A closed month counts only what actually went in; an open month also counts what is still to go in.
+  function investingIn(k, st) {
+    return sum(invFor(k), v => {
+      if (st.closed) return invIn(v.id, k);
+      const ov = dueOverride[`i:${v.id}:${k}`];
+      return ov != null ? invIn(v.id, k) + ov : Math.max(v.monthly, invIn(v.id, k));
+    });
+  }
+  function monthMoney(k) {
+    const st = stats(k), investing = investingIn(k, st);
+    const lent = sum(S.loans.filter(l => l.from === 'cash' && l.date.slice(0, 7) === k), l => l.amount);
+    const back = sum(S.loans.flatMap(l => l.repays).filter(r => r.to === 'cash' && r.date.slice(0, 7) === k), r => r.amount);
+    return { st, investing, lent, back, left: st.income + back - st.committed - investing - lent };
+  }
   function setInvMonthly(v, amount) { const m = thisMonth(); v.hist = v.hist.filter(h => h.from < m); v.hist.push({ from: m, amount }); }
   const dueOverride = {};   // amounts changed for this month only, before tapping Pay or Invested
 
@@ -423,7 +447,7 @@
   }
 
   /* ================= shared bits ================= */
-  const NAV = [['home', 'Home'], ['activity', 'Activity'], ['insights', 'Insights'], ['goals', 'Goals'], ['plan', 'Plan']];
+  const NAV = [['home', 'Home'], ['activity', 'Activity'], ['insights', 'Insights'], ['goals', 'Goals'], ['lent', 'Lent'], ['plan', 'Plan']];
   function renderNav() {
     const idx = NAV.findIndex(([v]) => v === view);
     $$('[data-nav]').forEach(n => {
@@ -453,36 +477,40 @@
     const dLeft = isNow ? daysInMonth(viewMonth) - new Date().getDate() + 1 : 0;
     let i = 0;
 
-    // Where the month's money goes
-    const inc = Math.max(st.income, 1);
-    const saveAmt = Math.max(st.onTrack, 0);
-    const shortfall = Math.max(-st.onTrack, 0);
-    const scale = Math.max(inc, st.spent + st.left);
-    const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
-    const spentIn = shortfall ? Math.min(st.spent, inc) : Math.min(st.spent, scale);
-    const planIn = shortfall ? Math.max(inc - spentIn, 0) : st.left;
+    // Where the month's money goes. Investing and lending leave the account just like spending,
+    // so the big number is what is actually left at the end of the month.
+    const mm = monthMoney(viewMonth), investing = mm.investing, leftOver = mm.left, mn = mName(viewMonth);
     const invs = invFor(viewMonth);
-    // A closed month counts only what actually went in; the current month also counts what is still planned.
-    const investing = Math.min(sum(invs, v => {
-      if (st.closed) return invIn(v.id, viewMonth);
-      const ov = dueOverride[`i:${v.id}:${viewMonth}`];
-      return ov != null ? invIn(v.id, viewMonth) + ov : Math.max(v.monthly, invIn(v.id, viewMonth));
-    }), saveAmt);
-    const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, ${shortfall ? `over by ${inr(shortfall)}` : `saving ${inr(saveAmt)}${investing ? `, of which ${inr(investing)} invested` : ''}`}">
-      ${seg('spent', spentIn)}${seg('planned', planIn)}${seg('invest', investing)}${seg('save', saveAmt - investing)}${shortfall ? seg('over', shortfall) : ''}</div>`;
+    const avail = st.income + mm.back;
+    const outs = [['spent', st.spent], ['planned', st.left], ['invest', investing], ['lent', mm.lent]];
+    const outTotal = sum(outs, o => o[1]);
+    const scale = Math.max(avail, outTotal, 1);
+    const seg = (cls, v) => v > 0 ? `<i class="${cls}" style="width:${v / scale * 100}%"></i>` : '';
+    let room = avail, bar = '';
+    for (const [cls, v] of outs) { bar += seg(cls, Math.min(v, Math.max(room, 0))); room -= v; }
+    bar += leftOver > 0 ? seg('save', leftOver) : seg('over', Math.max(outTotal - avail, 0));
+    const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still planned ${inr(st.left)}, invested ${inr(investing)}${mm.lent ? `, lent ${inr(mm.lent)}` : ''}, ${leftOver < 0 ? `short by ${inr(-leftOver)}` : `left over ${inr(leftOver)}`}">${bar}</div>`;
+    const outBits = [investing ? `${inr(investing)} into investments` : '', mm.lent ? `${inr(mm.lent)} lent` : ''].filter(Boolean).join(' and ');
+    const sub = leftOver < 0
+      ? (st.closed
+        ? `${mn}'s spending${outBits ? `, ${outBits}` : ''} came to ${inr(-leftOver)} more than your income.`
+        : `Your plan for ${mn} is ${inr(-leftOver)} more than ${mm.back ? `the ${inr(avail)} coming in` : `your ${inr(avail)} income`}. Spend or invest less, or tap an amount below to change it for this month.`)
+      : st.closed
+        ? `Left from ${mn}'s ${inr(st.income)} income after ${inr(st.spent)} of spending${outBits ? ` and ${outBits}` : ''}.`
+        : `What should still be in your account when ${mn} ends, after ${inr(st.committed)} of spending${outBits ? ` and ${outBits}` : ''}.`;
 
     const hero = `
       <section class="hero rv" style="--i:${i++}">
-        <span class="eyebrow">${st.closed ? 'Saved this month' : 'On track to save'}</span>
-        <span class="big ${st.onTrack < 0 ? 'neg' : ''}">${num(st.onTrack, 'h-save')}</span>
-        <span class="sub">${st.onTrack < 0
-          ? (st.closed ? `You spent ${inr(-st.onTrack)} more than your income` : `Your spends plus what is still planned come to ${inr(-st.onTrack)} more than your income`)
-          : `${pct(st.onTrack, st.income)}% of your ${inr(st.income)} income${isNow ? `, if the rest of ${mName(viewMonth)} goes to plan` : ahead ? `, if ${mName(viewMonth)} goes to plan` : ''}${investing ? `. ${inr(investing)} of it goes into investments.` : ''}`}</span>
+        <span class="eyebrow">${st.closed ? 'Left over' : 'Left at month end'}</span>
+        <span class="big ${leftOver < 0 ? 'neg' : ''}">${num(leftOver, 'h-left')}</span>
+        <span class="sub">${sub}${mm.back ? ` Includes ${inr(mm.back)} paid back to you.` : ''}</span>
         ${flow}
-        <div class="stats">
+        <div class="stats four">
           <div><span class="k"><i class="sw-spent"></i>Spent</span><span class="v">${inr(st.spent)}</span></div>
           ${st.closed ? '' : `<div><span class="k"><i class="sw-plan"></i>Still planned</span><span class="v">${inr(st.left)}</span></div>`}
-          <div><span class="k"><i class="sw-save"></i>Saving</span><span class="v">${inr(saveAmt)}</span></div>
+          <div><span class="k"><i class="sw-invest"></i>Invested</span><span class="v">${inr(investing)}</span></div>
+          ${mm.lent ? `<div><span class="k"><i class="sw-lent"></i>Lent</span><span class="v">${inr(mm.lent)}</span></div>` : ''}
+          <div><span class="k"><i class="${leftOver < 0 ? 'sw-over' : 'sw-save'}"></i>Left over</span><span class="v ${leftOver < 0 ? 'over-t' : ''}">${inr(leftOver)}</span></div>
         </div>
       </section>`;
 
@@ -556,7 +584,7 @@
 
     // Goal nudge: last week of the month, or any past month
     const moved = sum(allMoves().filter(m => m.month === viewMonth), m => m.amount);
-    const suggest = Math.max(st.onTrack - investing - moved, 0);   // money already going into investments is not offered again
+    const suggest = Math.max(leftOver - moved, 0);   // money already going into investments or lent is not offered again
     let fundBit = '';
     if ((st.closed || (isNow && dLeft <= 7)) && suggest > 0) {
       if (!S.goals.length) {
@@ -937,8 +965,8 @@
     const due = st.items.filter(b => b.fixed && b.planned > 0 && (st.by[b.id] || 0) < b.planned);
     const monthBit = view === 'home'
       ? (due.length ? `<section><h2>Fixed costs due</h2><dl>${due.map(b => `<dt>${esc(b.name)}</dt><dd>${inr(b.planned - (st.by[b.id] || 0))}</dd>`).join('')}</dl></section>` : '')
-      : `<section><h2>This month</h2><span class="v ${st.onTrack < 0 ? 'over-t' : ''}">${num(st.onTrack, 's-save')}</span><p>on track to save</p>
-        <dl><dt>Spent</dt><dd>${inr(st.spent)}</dd><dt>Still planned</dt><dd>${inr(st.left)}</dd>${st.overBy ? `<dt>Over budget</dt><dd class="over-t">${inr(st.overBy)}</dd>` : ''}</dl></section>`;
+      : (() => { const mm = monthMoney(thisMonth()); return `<section><h2>This month</h2><span class="v ${mm.left < 0 ? 'over-t' : ''}">${num(mm.left, 's-left')}</span><p>left at month end</p>
+        <dl><dt>Spent</dt><dd>${inr(st.spent)}</dd><dt>Still planned</dt><dd>${inr(st.left)}</dd><dt>Invested</dt><dd>${inr(mm.investing)}</dd>${mm.lent ? `<dt>Lent</dt><dd>${inr(mm.lent)}</dd>` : ''}${st.overBy ? `<dt>Over budget</dt><dd class="over-t">${inr(st.overBy)}</dd>` : ''}</dl></section>`; })();
     side.innerHTML = `
       ${monthBit}
       ${S.goals.slice(0, 3).map(g => { const m = goalMath(g); return `<section><h2>${esc(g.name)}</h2><span class="v">${num(m.fund, 's-' + g.id, 'big')}</span><p>of ${big(m.need)} needed</p>
@@ -1090,7 +1118,7 @@
             ${st.left > 0 ? `<div><span class="k"><i class="sw-plan"></i>Still planned</span><b class="num">${inr(st.left)}</b><small>${pct(st.left, base)}%</small></div>` : ''}
             ${shortfall
               ? `<div><span class="k"><i class="sw-over"></i>Of this, over income</span><b class="num over-t">${inr(shortfall)}</b><small></small></div>`
-              : `<div><span class="k"><i class="sw-save"></i>${isNow ? 'Saving' : 'Saved'}</span><b class="num">${inr(saveAmt)}</b><small>${savePct}%</small></div>`}
+              : `<div><span class="k"><i class="sw-save"></i>${isNow ? 'Saving and investing' : 'Saved and invested'}</span><b class="num">${inr(saveAmt)}</b><small>${savePct}%</small></div>`}
           </div>
         </div>
       </section>`;
@@ -1278,7 +1306,67 @@
   }
 
   /* ================= render ================= */
-  const PAGES = { home: viewHome, activity: viewActivity, insights: viewInsights, goals: viewGoals, plan: viewPlan };
+  /* ================= LENT ================= */
+  let lendForm = null, lendFrom = 'cash', recvFor = null, recvTo = 'cash', showSettled = false;
+  const repaidOf = l => sum(l.repays, r => r.amount);
+  const outOf = l => Math.max(Math.round((l.amount - repaidOf(l)) * 100) / 100, 0);
+  const placeName = id => id === 'cash' ? 'Savings account' : ((S.invest.find(v => v.id === id) || {}).name || 'a removed investment');
+  const dayLabel = d => shortDate(d) + (d.slice(0, 4) !== todayISO().slice(0, 4) ? ` ${d.slice(0, 4)}` : '');
+  const placeChips = (act, cur, label) => `<div class="chips" role="radiogroup" aria-label="${label}">${[['cash', 'Savings account'], ...S.invest.map(v => [v.id, v.name])]
+    .map(([id, n]) => `<button type="button" class="chip" role="radio" aria-checked="${cur === id}" data-act="${act}" data-id="${id}">${esc(n)}</button>`).join('')}</div>`;
+  function lendFormHtml() {
+    const l = lendForm === 'new' ? null : S.loans.find(x => x.id === lendForm);
+    const names = [...new Set(S.loans.map(x => x.name))];
+    return `<section class="pane lend-form rv" style="--i:1">
+      <h2>${l ? 'Edit loan' : 'Lend money'}</h2>
+      <label class="field"><span>Who</span><input type="text" id="lnName" maxlength="40" list="lnNames" value="${l ? esc(l.name) : ''}" placeholder="Name" autocomplete="off"></label>
+      <datalist id="lnNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="lend-row">
+        <label class="field"><span>Amount (₹)</span><input type="number" inputmode="decimal" min="1" id="lnAmt" value="${l ? l.amount : ''}" placeholder="0"></label>
+        <label class="field"><span>Date</span><input type="date" id="lnDate" max="${maxDayISO()}" value="${l ? l.date : todayISO()}"></label>
+      </div>
+      <div class="field"><span>Taken from</span>${placeChips('pick-from', lendFrom, 'Taken from')}</div>
+      <label class="field"><span>Note</span><input type="text" id="lnNote" maxlength="80" value="${l ? esc(l.note || '') : ''}" placeholder="Optional"></label>
+      <div class="lend-actions"><button class="primary" data-act="lend-save">${l ? 'Save' : 'Add loan'}</button><button class="secondary" data-act="lend-cancel">Cancel</button>${l ? `<button class="link danger" data-act="lend-del" data-id="${l.id}">Delete</button>` : ''}</div>
+    </section>`;
+  }
+  function recvHtml(l) {
+    return `<div class="recv">
+      <div class="lend-row">
+        <label class="field"><span>Amount back (₹)</span><input type="number" inputmode="decimal" min="1" id="rcAmt" value="${outOf(l)}"></label>
+        <label class="field"><span>Date</span><input type="date" id="rcDate" min="${l.date}" max="${maxDayISO()}" value="${todayISO() < l.date ? l.date : todayISO()}"></label>
+      </div>
+      <div class="field"><span>Put it into</span>${placeChips('pick-to', recvTo, 'Put it into')}</div>
+      <div class="lend-actions"><button class="primary" data-act="recv-save" data-id="${l.id}">Add</button><button class="secondary" data-act="recv-cancel">Cancel</button></div>
+    </div>`;
+  }
+  function loanCard(l) {
+    const back = repaidOf(l), out = outOf(l), done = out === 0;
+    const reps = [...l.repays].sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
+    return `<div class="loan ${done ? 'done' : ''}">
+      <div class="loan-top">
+        <div class="loan-who"><b>${esc(l.name)}</b><small>${dayLabel(l.date)}, from ${esc(placeName(l.from))}${l.note ? `. ${esc(l.note)}` : ''}</small></div>
+        <div class="loan-amt"><span class="num">${inrX(done ? l.amount : out)}</span><small>${done ? 'all paid back' : back ? `still out of ${inrX(l.amount)}` : 'still out'}</small></div>
+      </div>
+      ${back && !done ? `<div class="meter slim"><i style="--w:${pct(back, l.amount)}%"></i></div>` : ''}
+      ${reps.length ? `<div class="repays">${reps.map(r => `<div class="repay"><span>${dayLabel(r.date)}: ${inrX(r.amount)} back into ${esc(placeName(r.to))}</span><button class="x" data-act="repay-del" data-lid="${l.id}" data-id="${r.id}" aria-label="Remove this repayment">Remove</button></div>`).join('')}</div>` : ''}
+      ${recvFor === l.id ? recvHtml(l) : `<div class="lend-actions">${done ? '' : `<button class="primary" data-act="recv-open" data-id="${l.id}">Got money back</button>`}<button class="secondary" data-act="lend-edit" data-id="${l.id}">Edit</button></div>`}
+    </div>`;
+  }
+  function viewLent() {
+    const open = S.loans.filter(l => outOf(l) > 0).sort((a, b) => b.date.localeCompare(a.date));
+    const settled = S.loans.filter(l => outOf(l) === 0).sort((a, b) => b.date.localeCompare(a.date));
+    const out = sum(open, outOf), people = new Set(open.map(l => l.name.trim().toLowerCase())).size;
+    let i = 1;
+    return `
+      <header class="top rv"><div><h1>Lent</h1><p>${open.length ? `${inr(out)} still out with ${plural(people, 'person', 'people')}` : 'Money you lend, and what comes back'}</p></div></header>
+      ${lendForm ? lendFormHtml() : `<div class="rv" style="--i:${i++}"><button class="primary lend-new" data-act="lend-new">Lend money</button></div>`}
+      ${open.length ? `<section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Still out</h2><span class="aside">${inr(out)}</span></div><div class="loans">${open.map(loanCard).join('')}</div></section>`
+        : !settled.length && !lendForm ? `<div class="list rv" style="--i:${i++}"><div class="empty-state"><strong>Nothing lent yet</strong>Add money you lend with the date and where it came from: your savings account or an investment. When it comes back, put it into whichever you like.</div></div>` : ''}
+      ${settled.length ? `<section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Paid back</h2><button class="link" data-act="lent-settled" aria-expanded="${showSettled}">${showSettled ? 'Hide' : `Show ${settled.length}`}</button></div>${showSettled ? `<div class="loans">${settled.map(loanCard).join('')}</div>` : ''}</section>` : ''}`;
+  }
+
+  const PAGES = { home: viewHome, activity: viewActivity, insights: viewInsights, goals: viewGoals, lent: viewLent, plan: viewPlan };
   function render(enter = false, dir = 0) {
     renderNav();
     document.body.dataset.view = view;
@@ -1531,6 +1619,45 @@
 
   const actions = {
     nav: t => go(t.dataset.view),
+    'lend-new': () => { lendForm = 'new'; lendFrom = 'cash'; recvFor = null; haptic(); render(); setTimeout(() => { const n = $('#lnName'); if (n) n.focus(); }, 80); },
+    'lend-edit': t => { const l = S.loans.find(x => x.id === t.dataset.id); if (!l) return; lendForm = l.id; lendFrom = l.from; recvFor = null; haptic(); render(); window.scrollTo(0, 0); },
+    'lend-cancel': () => { lendForm = null; render(); },
+    'pick-from': t => { lendFrom = t.dataset.id; $$('[data-act="pick-from"]').forEach(c => c.setAttribute('aria-checked', String(c.dataset.id === lendFrom))); haptic(); },
+    'pick-to': t => { recvTo = t.dataset.id; $$('[data-act="pick-to"]').forEach(c => c.setAttribute('aria-checked', String(c.dataset.id === recvTo))); haptic(); },
+    'lend-save': () => {
+      const name = $('#lnName').value.trim(), amount = Math.round(toNum($('#lnAmt').value) * 100) / 100, date = $('#lnDate').value, note = $('#lnNote').value.trim();
+      if (!name) { toast('Add who you lent it to'); $('#lnName').focus(); return; }
+      if (!(amount > 0)) { toast('Enter the amount'); $('#lnAmt').focus(); return; }
+      if (!isDay(date) || date > maxDayISO()) { toast(`Pick a date up to ${shortDate(maxDayISO())}`); return; }
+      const editing = lendForm !== 'new' ? S.loans.find(x => x.id === lendForm) : null;
+      if (editing && amount < repaidOf(editing)) { toast(`${inrX(repaidOf(editing))} has already come back`); $('#lnAmt').focus(); return; }
+      let from = lendFrom;
+      if (from !== 'cash') {
+        const v = S.invest.find(x => x.id === from);
+        if (!v) from = 'cash';
+        else { const have = invValue(v) + (editing && editing.from === v.id ? editing.amount : 0); if (amount > have) { toast(`${v.name} has ${inr(have)}`); return; } }
+      }
+      haptic('MEDIUM'); lendForm = null;
+      if (editing) withUndo('Loan updated', () => Object.assign(editing, { name, amount, date, from, note }));
+      else withUndo(`${inrX(amount)} lent to ${name}`, () => S.loans.push({ id: uid(), name, amount, date, from, note, at: Date.now(), repays: [] }));
+    },
+    'lend-del': t => { const l = S.loans.find(x => x.id === t.dataset.id); if (!l) return; lendForm = null; haptic(); withUndo(`Loan to ${l.name} deleted`, () => { S.loans = S.loans.filter(x => x.id !== l.id); }); },
+    'recv-open': t => { recvFor = t.dataset.id; recvTo = 'cash'; lendForm = null; haptic(); render(); },
+    'recv-cancel': () => { recvFor = null; render(); },
+    'recv-save': t => {
+      const l = S.loans.find(x => x.id === t.dataset.id); if (!l) return;
+      const amount = Math.round(toNum($('#rcAmt').value) * 100) / 100, date = $('#rcDate').value;
+      if (!(amount > 0)) { toast('Enter the amount'); $('#rcAmt').focus(); return; }
+      if (amount > outOf(l)) { toast(`Only ${inrX(outOf(l))} is still out`); $('#rcAmt').value = outOf(l); return; }
+      if (!isDay(date) || date > maxDayISO()) { toast(`Pick a date up to ${shortDate(maxDayISO())}`); return; }
+      if (date < l.date) { toast(`It was lent on ${dayLabel(l.date)}. Pick that day or later`); return; }
+      const to = recvTo === 'cash' || S.invest.some(v => v.id === recvTo) ? recvTo : 'cash';
+      const full = amount === outOf(l);
+      recvFor = null; haptic('MEDIUM');
+      withUndo(`${inrX(amount)} from ${l.name} into ${placeName(to)}${full ? '. All paid back' : ''}`, () => l.repays.push({ id: uid(), amount, date, to, at: Date.now() }));
+    },
+    'repay-del': t => { const l = S.loans.find(x => x.id === t.dataset.lid); if (!l) return; haptic(); withUndo('Repayment removed', () => { l.repays = l.repays.filter(r => r.id !== t.dataset.id); }); },
+    'lent-settled': () => { showSettled = !showSettled; render(); },
     prev: () => { if (viewMonth <= firstMonth()) return; viewMonth = addMonths(viewMonth, -1); selectedDow = -1; haptic(); render(true, -1); },
     next: () => { if (viewMonth < maxView()) { viewMonth = addMonths(viewMonth, 1); selectedDow = -1; haptic(); render(true, 1); } },
     add: t => openSheet(t.dataset.item, null, toNum(t.dataset.amt || 0)),
@@ -1733,7 +1860,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['pick-from', 'pick-to', 'lend-new', 'recv-open', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
@@ -1844,6 +1971,7 @@
       else if (sheet.classList.contains('open')) closeSheet();
       else if (view === 'goals' && goalId) { goalId = null; render(true, -1); }
       else if (backTo && view === 'activity') go(backTo);
+      else if (view === 'lent' && (lendForm || recvFor)) { lendForm = null; recvFor = null; render(); }
       else if (view !== 'home') go('home');
       else if (viewMonth > thisMonth()) { viewMonth = thisMonth(); haptic(); render(true, -1); }
       else App.exitApp();

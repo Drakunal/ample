@@ -134,14 +134,14 @@ main {
 /* tab bar: text tabs with a sliding pill */
 .tabbar {
   position: fixed; inset: auto 0 0 0; z-index: 20;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   height: calc(var(--tabbar) + var(--sab)); padding: 0 8px var(--sab);
   background: var(--bar-bg);
   -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
   border-top: 1px solid var(--line);
 }
 .tabbar::before {
-  content: ""; position: absolute; left: 12px; top: 12px; height: 40px; width: calc((100% - 16px) / 5 - 8px);
+  content: ""; position: absolute; left: 12px; top: 12px; height: 40px; width: calc((100% - 16px) / 6 - 8px);
   background: var(--sunk); border-radius: 999px;
   transform: translateX(calc(var(--idx, 0) * (100% + 8px)));
   transition: transform .45s var(--spring);
@@ -151,7 +151,7 @@ main {
   display: flex; align-items: center; justify-content: center; height: var(--tabbar); padding: 0 2px;
   transition: color .25s;
 }
-@media (max-width: 375px) { .tabbar button { font-size: 12.5px; } }
+@media (max-width: 375px) { .tabbar button { font-size: 12px; } }
 .tabbar button:active { color: var(--ink); }
 .tabbar button[aria-current="page"] { color: var(--ink); font-weight: 620; }
 
@@ -169,7 +169,7 @@ main {
 .fab span::before { left: 0; right: 0; top: 6px; height: 2px; }
 .fab span::after { top: 0; bottom: 0; left: 6px; width: 2px; }
 .fab:active { transform: scale(.95); background: var(--accent-press); }
-body[data-view="insights"] .fab, body[data-view="goals"] .fab, body[data-view="plan"] .fab { transform: translateY(160%) scale(.9); opacity: 0; pointer-events: none; }
+body[data-view="insights"] .fab, body[data-view="goals"] .fab, body[data-view="lent"] .fab, body[data-view="plan"] .fab { transform: translateY(160%) scale(.9); opacity: 0; pointer-events: none; }
 
 @media (min-width: 960px) {
   :root { --gut: 48px; }
@@ -1075,3 +1075,30 @@ div.callout.slim.ahead { cursor: default; }
 .callout.slim.ahead.go { display: flex; align-items: center; gap: 10px; }
 .callout.slim.ahead.go p { flex: 1; }
 .callout.slim.ahead.go svg { flex: none; color: var(--muted); }
+
+/* Home: four figures in two rows */
+.stats.four { grid-template-columns: 1fr 1fr; row-gap: 14px; }
+.sw-invest { background: color-mix(in srgb, var(--accent) 62%, var(--ink)); }
+.flow .lent, .sw-lent { background: color-mix(in srgb, var(--plan) 70%, var(--surface)); }
+
+/* Lent */
+.lend-new { width: 100%; }
+.lend-form { display: flex; flex-direction: column; gap: 16px; }
+.lend-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lend-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.lend-actions .link.danger { margin-left: auto; }
+.loans { display: flex; flex-direction: column; gap: 12px; }
+.loan { padding: 16px; background: var(--surface); border-radius: var(--r); box-shadow: 0 0 0 1px var(--line); display: flex; flex-direction: column; gap: 12px; }
+.loan.done { opacity: .85; }
+.loan-top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.loan-who { min-width: 0; }
+.loan-who b { display: block; font-size: 16px; font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loan-who small, .loan-amt small { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.loan-amt { text-align: right; flex: none; }
+.loan-amt .num { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.meter.slim { height: 6px; margin: 0; }
+.repays { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.repay { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
+.recv { display: flex; flex-direction: column; gap: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.recv .chips, .lend-form .chips { gap: 6px; }
+.lend-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
