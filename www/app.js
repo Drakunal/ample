@@ -524,10 +524,10 @@
         </div>
       </section>`;
 
-    // Loans run across months, so they show on the current month only.
+    // Loans run across months, so they show on this month and next month, not on closed ones.
     const lentSection = () => {
-      const open = isNow ? S.loans.filter(l => outOf(l) > 0).sort((a, b) => b.date.localeCompare(a.date)) : [];
-      if (!open.length) return isNow && S.loans.length ? `<section class="section rv" id="homeLent" style="--i:${i++}">
+      const open = !st.closed ? S.loans.filter(l => outOf(l) > 0).sort((a, b) => b.date.localeCompare(a.date)) : [];
+      if (!open.length) return !st.closed && S.loans.length ? `<section class="section rv" id="homeLent" style="--i:${i++}">
         <button class="sec-head sec-link" data-act="open-lent" aria-label="Open Lent"><h2>Lent out</h2><span class="aside">all paid back ${chev('M6 3.5L10.5 8 6 12.5')}</span></button></section>` : '';
       const people = new Set(open.map(l => l.name.trim().toLowerCase())).size;
       const rows = open.slice(0, 4).map(l => `<div class="bill lent-row">
