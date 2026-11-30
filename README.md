@@ -22,7 +22,7 @@
 
   Changing an amount applies from this month on. Earlier months keep what they had, so your history stays true.
 - **Goals** shows savings targets with a date and a monthly amount. A goal can be linked to investments, and Ample works out when you'll get there from your planned savings and how your investments grow.
-- **Insights and Wealth** show month-by-month history, what your investments are worth, and a projection of where they're heading.
+- **Insights** has three short views: **This month** (what you're keeping, up to three highlights, spending pace and categories), **Over time** (6-month trend and a 3-month weekday pattern) and **Wealth** (what your investments are worth and a 10-year projection).
 - **Tours** walk you through the app on first launch, and through Goals the first time you open it.
 - **Swipe** between tabs.
 - **Tide theme**, a calm dark and light palette that follows the phone's setting. It uses Figtree and Newsreader, bundled so they work offline.
