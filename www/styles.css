@@ -1070,3 +1070,8 @@ div.callout.slim.ahead { cursor: default; }
 /* Date chips stay on one row, including "1 Dec" in the last week of the month */
 .when .chips.tight { flex-wrap: nowrap; gap: 6px; }
 .when .chips.tight .chip { flex: 1 1 auto; justify-content: center; padding: 0 10px; }
+
+/* The next-month line opens that month */
+.callout.slim.ahead.go { display: flex; align-items: center; gap: 10px; }
+.callout.slim.ahead.go p { flex: 1; }
+.callout.slim.ahead.go svg { flex: none; color: var(--muted); }

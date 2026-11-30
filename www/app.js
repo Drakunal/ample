@@ -226,6 +226,13 @@
   if (!fellBack) persistLocal();
   let view = 'home';
   let viewMonth = thisMonth();
+  let seenMonth = thisMonth();   // the month when the app last looked; a new month moves the view to it
+  function rollMonth() {
+    const m = thisMonth();
+    if (m === seenMonth) return false;
+    seenMonth = m; viewMonth = m; selectedDow = -1; Object.keys(dueOverride).forEach(k => delete dueOverride[k]);
+    return true;
+  }
   let filter = 'all';
   let searchQ = '';
   let searchAll = false;
@@ -484,7 +491,7 @@
       const spendable = Math.max(st.varLeft - st.overBy, 0);
       callout = `<div class="callout rv" style="--i:${i++}"><span class="k">Left to spend per day</span><strong>${inr(spendable / Math.max(dLeft, 1))}<small>/day</small></strong><p><b>${inr(spendable)}</b> left for spending, ${plural(dLeft, 'day')} to go</p></div>`;
       const nm = nextMonth(), earlyPaid = stats(nm).spent, earlyInv = sum(S.contribs.filter(c => c.date.slice(0, 7) === nm), c => c.amount);
-      if (earlyPaid + earlyInv > 0) callout += `<button class="callout slim ahead rv" style="--i:${i++}" data-act="next"><p><b>${inr(earlyPaid + earlyInv)}</b> already ${earlyPaid && earlyInv ? 'paid or invested' : earlyInv ? 'invested' : 'paid'} toward ${mName(nm)}. It counts in ${mName(nm)}, not now.</p></button>`;
+      if (earlyPaid + earlyInv > 0) callout += `<button class="callout slim ahead go rv" style="--i:${i++}" data-act="next" aria-label="${inr(earlyPaid + earlyInv)} already logged for ${mName(nm)}. Open ${mName(nm)}"><p><b>${inr(earlyPaid + earlyInv)}</b> already logged for ${mName(nm)}. It counts there, not in ${mName(thisMonth())}.</p>${chev('M6 3.5L10.5 8 6 12.5')}</button>`;
       if (st.overBy > 0) callout += `<div class="callout warn slim rv" style="--i:${i++}"><p>${st.other >= st.overBy ? `<b>${inr(st.other)}</b> spent outside your plan` : `<b>${inr(st.overBy)}</b> over budget so far${st.other ? `, including ${inr(st.other)} not in your plan` : ''}`}. It comes out of what you save.</p></div>`;
     } else if (ahead) {
       callout = `<div class="callout slim ahead rv" style="--i:${i++}"><p>Paying ${mName(viewMonth)}'s bills early? Tap <b>Pay</b> here, or add a spend: it is dated 1 ${mName(viewMonth).slice(0, 3)} and counts toward ${mName(viewMonth)}.</p></div>`;
@@ -962,7 +969,8 @@
     const rate = projRate == null ? t.avgRate : projRate, n = projYears * 12, r = rate / 1200;
     let val = t.total, put = t.total;
     const pts = [{ m: 0, val, put }];
-    for (let m = 1; m <= n; m++) { val = val * (1 + r) + t.monthly; put += t.monthly; if (m % Math.max(1, Math.round(n / 60)) === 0 || m === n) pts.push({ m, val, put }); }
+    const early = sum(S.contribs.filter(c => c.date.slice(0, 7) === nextMonth()), c => c.amount);
+    for (let m = 1; m <= n; m++) { const add = m === 1 ? Math.max(t.monthly - early, 0) : t.monthly; val = val * (1 + r) + add; put += add; if (m % Math.max(1, Math.round(n / 60)) === 0 || m === n) pts.push({ m, val, put }); }
     const W = 320, H = 168, pL = 46, pR = 12, pT = 14, pB = 26, maxV = Math.max(val, 1) * 1.06;
     const x = m => pL + (m / n) * (W - pL - pR), y = v => pT + (1 - v / maxV) * (H - pT - pB);
     const line = k => pts.map(p => `${x(p.m).toFixed(1)},${y(p[k]).toFixed(1)}`).join(' ');
@@ -1369,6 +1377,7 @@
   const lastDayOf = k => `${k}-${pad(daysInMonth(k))}`;
   const defaultDate = () => viewMonth === thisMonth() ? todayISO() : viewMonth > thisMonth() ? `${viewMonth}-01` : lastDayOf(viewMonth);
   function openSheet(itemId, entry, prefill) {
+    if (rollMonth()) render();
     const wasOpen = sheet.classList.contains('open');
     sh.editing = entry ? entry.id : null;
     sh.all = false;
@@ -1445,7 +1454,7 @@
   $('#fDate').addEventListener('change', e => {
     const v = e.target.value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { renderDate(); return; }
-    if (v > maxDayISO()) { sh.date = maxDayISO(); toast(`Spends can be dated up to the end of ${mName(nextMonth())}`); }
+    if (v > maxDayISO()) { sh.date = maxDayISO(); toast(`Dates go up to ${shortDate(maxDayISO())}`); }
     else sh.date = v;
     renderDate();
   });
@@ -1836,11 +1845,12 @@
       else if (view === 'goals' && goalId) { goalId = null; render(true, -1); }
       else if (backTo && view === 'activity') go(backTo);
       else if (view !== 'home') go('home');
+      else if (viewMonth > thisMonth()) { viewMonth = thisMonth(); haptic(); render(true, -1); }
       else App.exitApp();
     });
     App.addListener('appUrlOpen', e => handleLink(e && e.url));
     App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
-    App.addListener('resume', () => { if (!sheet.classList.contains('open')) render(); if (!nativeReady) reconcile(); else autoBackup(); });
+    App.addListener('resume', () => { const rolled = rollMonth(); if (!sheet.classList.contains('open') || rolled) render(); if (!nativeReady) reconcile(); else autoBackup(); });
     App.addListener('pause', () => { lastFlush = Date.now(); mirror(); });
   }
 
@@ -1892,7 +1902,10 @@
   });
   document.addEventListener('keydown', e => { const el = e.target; if (el.classList && el.classList.contains('due-input') && (e.key === 'Enter' || e.key === 'Escape')) { if (e.key === 'Escape') el.value = el.dataset.orig; el.blur(); } });
   let lastFlush = 0;
-  document.addEventListener('visibilitychange', () => { if (document.hidden && Date.now() - lastFlush > 1500) mirror(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && Date.now() - lastFlush > 1500) mirror();
+    if (!document.hidden && rollMonth()) render();
+  });
   // The page shrinks when the on-screen keyboard opens; give that space to the content.
   let fullH = window.innerHeight, fullW = window.innerWidth;
   window.addEventListener('resize', () => {
