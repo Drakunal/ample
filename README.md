@@ -9,10 +9,10 @@
 
 ## What it does
 
-- **Home** shows what will be **left in your account** at month end: income minus spending, investing and money lent. The bar splits the month into spent, still planned, invested and left over, and fixed costs and investments each get one tap to mark them paid. Tap **Pay** on a fixed cost once it's paid. Before you pay or invest, you can change this month's amount.
+- **Home** shows what will be **left in your account** at month end: income minus spending, investing and cash lent. Tap the number for how it's worked out. The bar splits the month into spent, still planned, invested and left over, and fixed costs and investments each get one tap to mark them paid. Tap **Pay** on a fixed cost once it's paid. Before you pay or invest, you can change this month's amount.
 - **Add spend** opens a quick keypad sheet with item chips, Today or Yesterday or any date, and an optional note. You can also open it from the home screen shortcut or the Quick Settings tile.
 - **Bills paid early** count in the month they're for. Salary that lands on the last working day often pays next month's rent, so a spend can be dated up to the end of next month. In the last week of the month there's a "1 Dec"-style chip, and Home can step one month ahead to Pay or Invest for it. November shows how much is already paid toward December, and Activity marks those spends as Upcoming.
-- **Lent** keeps track of money you lend: who, how much, when, and whether it came from your savings account or an investment. Log it from Add spend ("Lending, not spending?"). While money is out, Home shows a Lent out section with a Got back button per person, which puts some or all of it into your savings account or any investment.
+- **Lent** keeps track of money you lend: who, how much, when, and whether it came from your savings account or an investment. Log it from Add spend ("Lending, not spending?"). Activity shows each loan and repayment on its day, and a "Lent out" line at the top opens the Lent page, where Got back puts some or all of it into your savings account or any investment.
 - **Activity** lists every spend so you can edit or delete it, with multi-step undo.
 - **Plan** is where your budget lives:
   - **Income** sources.

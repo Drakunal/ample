@@ -451,7 +451,7 @@
   /* ================= shared bits ================= */
   const NAV = [['home', 'Home'], ['activity', 'Activity'], ['insights', 'Insights'], ['goals', 'Goals'], ['plan', 'Plan']];
   // The Lent page sits under Home, so Home stays highlighted there.
-  const navView = () => view === 'lent' ? 'home' : view;
+  const navView = () => view === 'lent' ? (lentReturn || 'activity') : view;
   function renderNav() {
     const idx = NAV.findIndex(([v]) => v === navView());
     $$('[data-nav]').forEach(n => {
@@ -498,13 +498,18 @@
     const flow = `<div class="flow" role="img" aria-label="Spent ${inr(st.spent)}, still to spend ${inr(st.left)}, invested ${inr(invDoneM)}, still to invest ${inr(toInvest)}${mm.lent ? `, lent ${inr(mm.lent)}` : ''}, ${leftOver < 0 ? `short by ${inr(-leftOver)}` : `left over ${inr(leftOver)}`}">${bar}</div>`;
     // The explanation stays out of the way: tap the number to see it.
     const goneOut = st.spent + invDoneM + mm.lent, morePlanned = st.left + Math.max(investing - invDoneM, 0);
+    // Lending from the savings account changes this month's figure, so the tip says why.
+    const cashLoans = S.loans.filter(l => l.from === 'cash' && l.date.slice(0, 7) === viewMonth);
+    const who = [...new Set(cashLoans.map(l => l.name))];
+    const lentNote = (mm.lent ? ` ${inr(mm.lent)} lent${who.length === 1 ? ` to ${esc(who[0])}` : ''} in ${mName(viewMonth)}.` : '')
+      + (mm.back ? ` ${inr(mm.back)} paid back to you in ${mName(viewMonth)}.` : '');
     const fix = leftOver < 0 ? ` Cut ${inr(-leftOver)} to make the month fit.` : '';
     const tip = (st.closed
       ? (leftOver < 0 ? `${mn}'s spending and investing came to ${inr(-leftOver)} more than your income.` : `Left from ${mn}'s ${inr(st.income)} income.`)
       : ahead
         ? `${goneOut ? `${inr(goneOut)} paid early for ${mn}.` : `Nothing paid for ${mn} yet.`} The month starts on 1 ${mn.slice(0, 3)}.${fix}`
-        : `Of ${inr(st.income)} income, ${inr(goneOut)} has gone out${mm.lent ? `, including ${inr(mm.lent)} lent` : ''}. ${st.left || toInvest ? `${inr(st.left)} more to spend${toInvest ? ` and ${inr(toInvest)} to invest` : ''}.` : 'Nothing more is planned.'}${fix}`)
-      + (mm.back ? ` Includes ${inr(mm.back)} paid back to you.` : '');
+        : `Of ${inr(st.income)} income, ${inr(goneOut)} has gone out. ${st.left || toInvest ? `${inr(st.left)} more to spend${toInvest ? ` and ${inr(toInvest)} to invest` : ''}.` : 'Nothing more is planned.'}${fix}`)
+      + lentNote;
     const label = st.closed ? 'Left over' : 'Left at month end';
     const info = '<svg class="info" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="5" r=".9" fill="currentColor"/></svg>';
 
@@ -523,21 +528,6 @@
           ${st.closed || !toInvest ? '' : `<div><span class="k"><i class="sw-invest-plan"></i>Still to invest</span><span class="v">${inr(toInvest)}</span></div>`}
         </div>
       </section>`;
-
-    // Loans run across months, so they show on this month and next month, not on closed ones.
-    const lentSection = () => {
-      const open = !st.closed ? S.loans.filter(l => outOf(l) > 0).sort((a, b) => b.date.localeCompare(a.date)) : [];
-      if (!open.length) return !st.closed && S.loans.length ? `<section class="section rv" id="homeLent" style="--i:${i++}">
-        <button class="sec-head sec-link" data-act="open-lent" aria-label="Open Lent"><h2>Lent out</h2><span class="aside">all paid back ${chev('M6 3.5L10.5 8 6 12.5')}</span></button></section>` : '';
-      const people = new Set(open.map(l => l.name.trim().toLowerCase())).size;
-      const rows = open.slice(0, 4).map(l => `<div class="bill lent-row">
-          <div class="name"><b>${esc(l.name)}</b><small>${repaidOf(l) ? `${inrX(outOf(l))} of ${inrX(l.amount)} still out` : `${inrX(l.amount)} since ${dayLabel(l.date)}`}${l.from !== 'cash' ? `, from ${esc(placeName(l.from))}` : ''}</small></div>
-          <button class="pay got" data-act="recv-home" data-id="${l.id}" aria-label="${esc(l.name)} paid you back">Got back ${chev('M6 3.5L10.5 8 6 12.5')}</button>
-        </div>`).join('');
-      return `<section class="section rv" id="homeLent" style="--i:${i++}">
-        <button class="sec-head sec-link" data-act="open-lent" aria-label="Open Lent"><h2>Lent out</h2><span class="aside">${inr(sum(open, outOf))} with ${plural(people, 'person', 'people')} ${chev('M6 3.5L10.5 8 6 12.5')}</span></button>
-        <div class="list">${rows}${open.length > 4 ? `<button class="add-line" data-act="open-lent">See all ${open.length}</button>` : ''}</div></section>`;
-    };
 
     let callout = '';
     if (isNow) {
@@ -638,7 +628,6 @@
       ${hero}${callout}
       ${sec('Fixed costs', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
       ${sec('Investments', invShown.length ? `${invDone} of ${invShown.length} done${invDue ? `, ${inr(invDue)} to go` : ''}` : '', invRows)}
-      ${lentSection()}
       ${sec('Variable costs', `${inr(leftOf(variable))} ${st.closed ? 'under' : 'left'}`, catRows(variable))}
       ${other}${fundBit}`;
   }
@@ -661,9 +650,19 @@
         || (qn && /^[\d.]+$/.test(qn) && String(e.amount).includes(qn))
         || inrX(e.amount).toLowerCase().includes(q);
     }).sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
-    const days = {};
+    // Money lent and paid back shows on its day, apart from spends: not in totals, and only under All.
+    const evs = filter !== 'all' ? [] : S.loans.flatMap(l => [
+      { k: 'lend', id: l.id, date: l.date, amount: l.amount, at: l.at, name: l.name, note: l.note, place: placeName(l.from) },
+      ...l.repays.map(r => ({ k: 'back', id: l.id, date: r.date, amount: r.amount, at: r.at, name: l.name, note: '', place: placeName(r.to) })),
+    ]).filter(ev => (searchAll || ev.date.slice(0, 7) === viewMonth) && (!q || ev.name.toLowerCase().includes(q) || (ev.note || '').toLowerCase().includes(q) || inrX(ev.amount).toLowerCase().includes(q)));
+    const days = {}, dayEvs = {};
     es.forEach(e => (days[e.date] = days[e.date] || []).push(e));
+    evs.forEach(ev => (dayEvs[ev.date] = dayEvs[ev.date] || []).push(ev));
+    const dayKeys = [...new Set([...Object.keys(days), ...Object.keys(dayEvs)])].sort((a, b) => b.localeCompare(a));
     const shownTotal = sum(es, e => e.amount);
+    const evRow = ev => `<button class="entry loan-ev ${ev.k}" data-act="open-loan" data-id="${ev.id}">
+          <span class="txt"><b><span class="ev-ic" aria-hidden="true">${ev.k === 'lend' ? '↗' : '↙'}</span>${ev.k === 'lend' ? `Lent to ${esc(ev.name)}` : `Got back from ${esc(ev.name)}`}</b><small>${ev.k === 'lend' ? 'from' : 'into'} ${esc(ev.place)} · <span class="loan-tag">Loan</span></small></span>
+          <span class="amt">${ev.k === 'back' ? '+' : ''}${inrX(ev.amount)}</span></button>`;
     let i = 1;
 
     const chips = used.length > 1 ? `<div class="filters" role="radiogroup" aria-label="Filter">
@@ -676,16 +675,28 @@
       : '';
 
     const allBtn = !searchAll ? '<br><button class="secondary" data-act="toggle-scope" style="margin-top:16px">Search all months</button>' : '';
-    const body = es.length ? `<div class="list days rv" style="--i:1">${Object.keys(days).map(d => `
-        <div class="day-sub"><span>${relDay(d)}${d > todayISO() ? ' <span class="up-tag">Upcoming</span>' : ''}</span><span class="num">${inrX(sum(days[d], e => e.amount))}</span></div>
-        ${days[d].map(e => `<button class="entry ${justAdded && justAdded.id === e.id ? 'just' : ''}" data-act="edit" data-id="${e.id}">
+    const body = es.length || evs.length ? `<div class="list days rv" style="--i:1">${dayKeys.map(d => `
+        <div class="day-sub"><span>${relDay(d)}${d > todayISO() ? ' <span class="up-tag">Upcoming</span>' : ''}</span><span class="num">${days[d] ? inrX(sum(days[d], e => e.amount)) : ''}</span></div>
+        ${(days[d] || []).map(e => `<button class="entry ${justAdded && justAdded.id === e.id ? 'just' : ''}" data-act="edit" data-id="${e.id}">
           <span class="txt"><b>${esc(itemName(e.itemId))}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span>
-          <span class="amt">${inrX(e.amount)}</span></button>`).join('')}`).join('')}</div>`
+          <span class="amt">${inrX(e.amount)}</span></button>`).join('')}${(dayEvs[d] || []).map(evRow).join('')}`).join('')}</div>`
       : (q || filter !== 'all'
         ? `<div class="list"><div class="empty-state"><strong>No matching spends</strong>${q ? `Nothing matched “${esc(searchQ.trim())}”` : 'Nothing in this category'}${filter !== 'all' ? ` in ${esc(filter === 'other' ? 'Other' : itemName(filter))}` : ''}${searchAll ? '' : ` in ${mName(viewMonth)}`}.${filter !== 'all' ? '<br><button class="secondary" data-act="filter" data-f="all" style="margin-top:16px">Search all categories</button>' : allBtn}</div></div>`
         : `<div class="list rv"><div class="empty-state"><strong>Nothing logged yet</strong>Spends you add in ${mName(viewMonth)} show up here. Tap one to edit it.<br><button class="primary" data-act="add">Add a spend</button></div></div>`);
 
     return `${summary}${chips}${body}`;
+  }
+  // What people owe you now, shown whatever month Activity is on. Once all is repaid it stays a few weeks, then goes.
+  function lentLine() {
+    if (!S.loans.length) return '';
+    const open = S.loans.filter(l => outOf(l) > 0);
+    const chevR = chev('M6 3.5L10.5 8 6 12.5');
+    if (open.length) {
+      const people = new Set(open.map(l => l.name.trim().toLowerCase())).size;
+      return `<button class="lent-line rv" data-act="open-lent"><span>Lent out <b>${inr(sum(open, outOf))}</b> with ${plural(people, 'person', 'people')}</span>${chevR}</button>`;
+    }
+    const last = S.loans.flatMap(l => l.repays.map(r => r.date)).sort().pop() || '';
+    return last && last >= daysAgoISO(30) ? `<button class="lent-line done rv" data-act="open-lent"><span>Lent: all paid back</span>${chevR}</button>` : '';
   }
   function viewActivity() {
     const searchBar = S.entries.length ? `<div class="search-row rv">
@@ -698,6 +709,7 @@
     return `
       <header class="top rv"><div><h1>Activity</h1><p>${searchAll ? 'All months' : monthLabel(viewMonth)}</p></div>${searchAll ? '' : stepper()}</header>
       ${searchBar}
+      ${lentLine()}
       <div id="actBody">${activityBody()}</div>`;
   }
 
@@ -1079,7 +1091,7 @@
         <div class="flow wealth-bar" role="img" aria-label="${rows.map(x => `${esc(x.v.name)} ${inr(x.value)}`).join(', ')}">
           ${rows.map((x, k) => x.value > 0 ? `<i style="width:${x.value / Math.max(t.total, 1) * 100}%;background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>` : '').join('')}
         </div>
-        <div class="mix-rows">${rows.map((x, k) => `<div><span class="k"><i style="background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>${esc(x.v.name)}${x.v.goalId && goalOf(x.v.goalId) ? ` <small class="for-goal">for ${esc(goalOf(x.v.goalId).name)}</small>` : ''}</span><b class="num">${inr(x.value)}</b><small>${pct(x.value, t.total)}%</small></div>`).join('')}</div>
+        <div class="mix-rows">${rows.map((x, k) => `<div><span class="k"><i style="background:color-mix(in srgb, var(--accent) ${tints[k % tints.length]}%, var(--track))"></i>${esc(x.v.name)}${x.v.goalId && goalOf(x.v.goalId) ? ` <small class="for-goal">for ${esc(goalOf(x.v.goalId).name)}</small>` : ''}${(() => { const o = sum(S.loans.filter(l => l.from === x.v.id), outOf); return o > 0 ? ` <small class="for-goal">${inr(o)} lent out</small>` : ''; })()}</span><b class="num">${inr(x.value)}</b><small>${pct(x.value, t.total)}%</small></div>`).join('')}</div>
       </div>
       <div class="facts">
         <div class="fact"><span class="k">Going in each month</span><span class="v">${inr(t.monthly)}</span><span class="d">across ${plural(S.invest.filter(v => invMonthly(v, thisMonth()) > 0).length, 'investment')}</span></div>
@@ -1304,16 +1316,19 @@
   /* ================= render ================= */
   /* ================= LENT ================= */
   let lendForm = null, lendFrom = 'cash', recvFor = null, recvTo = 'cash', showSettled = false, lendPrefill = '';
+  let lentReturn = 'activity';
   function openLent(o = {}) {
     lendForm = o.form || null; recvFor = o.recv || null; recvTo = 'cash'; lendFrom = 'cash'; lendPrefill = o.amt || '';
+    if (view !== 'lent') lentReturn = view;
+    if (o.focus) { const l = S.loans.find(x => x.id === o.focus); if (l && outOf(l) === 0) showSettled = true; }
     backTo = null; view = 'lent'; window.scrollTo(0, 0); render(true, 1);
+    if (o.focus) setTimeout(() => { const c = $(`#loan-${o.focus}`); if (c) { c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.classList.add('just'); setTimeout(() => c.classList.remove('just'), 1600); } }, 120);
     if (lendForm) setTimeout(() => { const n = $('#lnName'); if (n) n.focus(); }, 120);
     if (recvFor) setTimeout(() => { const b = $(`[data-act="recv-save"][data-id="${recvFor}"]`); if (b) b.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 120);
   }
-  // Back from the Lent page lands on Home's Lent section, where the user came from.
+  // Back from the Lent page goes to wherever it was opened from.
   function lentBack() {
-    lendForm = null; recvFor = null; view = 'home'; viewMonth = thisMonth(); window.scrollTo(0, 0); render(true, -1);
-    const sec = $('#homeLent'); if (sec) sec.scrollIntoView({ block: 'center' });
+    lendForm = null; recvFor = null; view = lentReturn || 'activity'; window.scrollTo(0, 0); render(true, -1);
   }
   const repaidOf = l => sum(l.repays, r => r.amount);
   const outOf = l => Math.max(Math.round((l.amount - repaidOf(l)) * 100) / 100, 0);
@@ -1350,7 +1365,7 @@
   function loanCard(l) {
     const back = repaidOf(l), out = outOf(l), done = out === 0;
     const reps = [...l.repays].sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
-    return `<div class="loan ${done ? 'done' : ''}">
+    return `<div class="loan ${done ? 'done' : ''}" id="loan-${l.id}">
       <div class="loan-top">
         <div class="loan-who"><b>${esc(l.name)}</b><small>${dayLabel(l.date)}, from ${esc(placeName(l.from))}${l.note ? `. ${esc(l.note)}` : ''}</small></div>
         <div class="loan-amt"><span class="num">${inrX(done ? l.amount : out)}</span><small>${done ? 'all paid back' : back ? `still out of ${inrX(l.amount)}` : 'still out'}</small></div>
@@ -1366,7 +1381,7 @@
     const out = sum(open, outOf), people = new Set(open.map(l => l.name.trim().toLowerCase())).size;
     let i = 1;
     return `
-      <header class="top rv"><div><button class="link back-link" data-act="lent-back">‹ Home</button><h1>Lent</h1><p>${open.length ? `${inr(out)} still out with ${plural(people, 'person', 'people')}` : 'Money you lend, and what comes back'}</p></div></header>
+      <header class="top rv"><div><button class="link back-link" data-act="lent-back">‹ ${(NAV.find(([k]) => k === lentReturn) || [0, 'Back'])[1]}</button><h1>Lent</h1><p>${open.length ? `${inr(out)} still out with ${plural(people, 'person', 'people')}` : 'Money you lend, and what comes back'}</p></div></header>
       ${lendForm ? lendFormHtml() : `<div class="rv" style="--i:${i++}"><button class="primary lend-new" data-act="lend-new">Lend money</button></div>`}
       ${open.length ? `<section class="section rv" style="--i:${i++}"><div class="sec-head"><h2>Still out</h2><span class="aside">${inr(out)}</span></div><div class="loans">${open.map(loanCard).join('')}</div></section>`
         : !settled.length && !lendForm ? `<div class="list rv" style="--i:${i++}"><div class="empty-state"><strong>Nothing lent yet</strong>Add money you lend with the date and where it came from: your savings account or an investment. When it comes back, put it into whichever you like.</div></div>` : ''}
@@ -1404,8 +1419,8 @@
     }
     if (v === 'goals') goalId = null;
     if (view === 'activity' && v !== 'activity') { searchQ = ''; searchAll = false; }
-    const order = NAV.map(([k]) => k), at = k => order.indexOf(k === 'lent' ? 'home' : k);
-    const dir = view === 'lent' && v === 'home' ? -1 : Math.sign(at(v) - at(view));
+    const order = NAV.map(([k]) => k), at = k => order.indexOf(k === 'lent' ? lentReturn : k);
+    const dir = view === 'lent' && v === lentReturn ? -1 : Math.sign(at(v) - at(view));
     view = v; window.scrollTo(0, 0); render(true, dir);
     if (v === 'goals') maybeGoalsTour();
   }
@@ -1633,6 +1648,7 @@
     nav: t => go(t.dataset.view),
     'hero-tip': () => { heroTip = !heroTip; haptic(); const p = $('#heroTip'), h = $('.hero-head'); if (p) p.hidden = !heroTip; if (h) h.setAttribute('aria-expanded', String(heroTip)); },
     'open-lent': () => { haptic(); openLent(); },
+    'open-loan': t => { haptic(); openLent({ focus: t.dataset.id }); },
     'recv-home': t => { haptic(); openLent({ recv: t.dataset.id }); },
     'lent-back': () => lentBack(),
     'sheet-lend': () => { const a = toNum(sh.amt); closeSheet(); setTimeout(() => openLent({ form: 'new', amt: a > 0 ? String(a) : '' }), 80); },
@@ -1878,7 +1894,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['ins-tab', 'hero-tip', 'pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['open-loan', 'ins-tab', 'hero-tip', 'pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
