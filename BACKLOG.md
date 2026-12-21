@@ -24,7 +24,7 @@ These findings come from the UX review on 30 Nov 2026, which scored the app 6.5/
 - [ ] **Activity:** the selected filter chip stays in view.
 
 From the full test on 21 Dec 2026:
-- [ ] **Bill paid by tap, then added with a different amount:** both count, as a second payment. Decide whether the new one should replace the first.
+- [x] **Bill paid by tap, then added with a different amount:** decided on 21 Dec 2026 that it adds on top, as a second payment.
 - [ ] **Goal amounts:** the keyboard's Go key does nothing.
 - [ ] **Tour replayed from Plan:** Skip lands on Home instead of going back to Plan.
 - [ ] **Undo message** can cover the Create goal button for a few seconds.
