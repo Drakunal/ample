@@ -37,6 +37,7 @@
   const lakhWords = n => n >= 1e7 ? `${+(n / 1e7).toFixed(2)} crore` : n >= 1e5 ? `${+(n / 1e5).toFixed(2)} lakh` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)} thousand` : '';
   const big = n => { const a = Math.abs(n), sg = n < 0 ? '-' : ''; if (a >= 99995 * 100) return `${sg}₹${+(a / 1e7).toFixed(2)} Cr`; if (a >= 99999.5) return `${sg}₹${+(a / 1e5).toFixed(2)}L`; return inr(n); };
   const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
+  const r2 = n => Math.round(n * 100) / 100;
   const sum = (arr, f = x => x) => arr.reduce((a, x) => a + f(x), 0);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const toNum = v => { const n = parseFloat(String(v).replace(/[,₹\s]/g, '')); return Number.isFinite(n) ? n : 0; };
@@ -50,6 +51,7 @@
   const Cap = window.Capacitor;
   const haptic = (style = 'LIGHT') => { try { Cap && Cap.Plugins && Cap.Plugins.Haptics && Cap.Plugins.Haptics.impact({ style }); } catch (e) { /* no haptics */ } };
   let toastTimer, undoFn = null;   // declared early: save() may toast before the rest of the app is set up
+  const undoStack = [];            // snapshots taken before each undoable action, newest last
   let lockUntil = 0;               // blocks a second tap from landing on a row that just re-rendered
 
   /* ================= state ================= */
@@ -101,7 +103,7 @@
     sources: [],
     loans: [],
   });
-  const base = s => s && Array.isArray(s.items) && Array.isArray(s.entries) && Array.isArray(s.incomes);
+  const base = s => s && Array.isArray(s.items) && Array.isArray(s.entries);
   const valid = s => base(s) && ((s.version === 1 && s.fund && Array.isArray(s.fund.moves) && s.goal) || (s.version === 2 && Array.isArray(s.goals)));
   // Version 1 had a single house fund. It becomes a House goal if it was ever used.
   function migrate(s) {
@@ -119,11 +121,12 @@
   }
 
   const numOr = (v, d) => (typeof v === 'number' && Number.isFinite(v)) ? v : d;
+  const cleanOnce = o => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, a]) => isMonth(k) && numOr(a, -1) >= 0).map(([k, a]) => [k, Math.min(a, 1e10)]));
   const clampN = (v, lo, hi, d) => Math.min(Math.max(numOr(v, d), lo), hi);
   // Repairs anything missing or out of range so a bad file can never break a screen.
   function normalize(s) {
     s.created = isMonth(s.created) ? s.created : thisMonth();
-    s.incomes = s.incomes.filter(r => r && isMonth(r.from)).map(r => ({ from: r.from, amount: clampN(r.amount, 0, 1e10, 0) }));
+    s.incomes = (Array.isArray(s.incomes) ? s.incomes : []).filter(r => r && isMonth(r.from)).map(r => ({ from: r.from, amount: clampN(r.amount, 0, 1e10, 0) }));
     if (!s.incomes.length) s.incomes = [{ from: s.created, amount: 0 }];
     const orig = s.items.filter(i => i && typeof i === 'object');
     s.items = orig.map(i => ({
@@ -139,8 +142,7 @@
       i.fhist = raw.filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, fixed: !!h.fixed })).sort((a, b) => a.from.localeCompare(b.from));
       if (!i.fhist.length) i.fhist = [{ from: i.from, fixed: i.fixed }];
       // One-month changes to a fixed cost: { month: amount }, where 0 means skipped.
-      const once = orig[idx] && orig[idx].once && typeof orig[idx].once === 'object' ? orig[idx].once : {};
-      i.once = Object.fromEntries(Object.entries(once).filter(([k, a]) => isMonth(k) && numOr(a, -1) >= 0).map(([k, a]) => [k, Math.min(a, 1e10)]));
+      i.once = cleanOnce(orig[idx] && orig[idx].once);
     });
     s.entries = s.entries.filter(e => e && isDay(e.date) && numOr(e.amount, 0) > 0).map(e => {
       const o = { id: String(e.id || uid()), itemId: String(e.itemId || 'other'), amount: Math.min(e.amount, 1e10), note: String(e.note || ''), date: e.date, at: numOr(e.at, 0) };
@@ -175,7 +177,7 @@
       return { id: String(v.id || uid()), name: String(v.name || INV[kind].label), kind, rate: clampN(v.rate, 0, 50, INV[kind].rate),
         base: clampN(v.base, 0, 1e12, 0), baseAt: numOr(v.baseAt, 0), from, until: isMonth(v.until) ? v.until : null,
         hist: hist.length ? hist : [{ from, amount: clampN(v.monthly, 0, 1e10, 0) }],
-        goalId: typeof v.goalId === 'string' && v.goalId ? v.goalId : null };
+        goalId: typeof v.goalId === 'string' && v.goalId ? v.goalId : null, once: cleanOnce(v.once) };
     });
     s.contribs = (Array.isArray(s.contribs) ? s.contribs : []).filter(c => c && isDay(c.date) && numOr(c.amount, 0) > 0).map(c => {
       const o = { id: String(c.id || uid()), invId: String(c.invId || ''), amount: Math.min(c.amount, 1e12), date: c.date, at: numOr(c.at, 0) };
@@ -218,13 +220,15 @@
   const NB = native ? (Cap.registerPlugin ? Cap.registerPlugin('NestBackup') : Cap.Plugins && Cap.Plugins.NestBackup) : null;
   let mirrorT, nativeReady = !NB;   // nothing is pushed to the phone copy until it has been compared on start
   function mirror(opts = {}) {
-    if (!NB || !nativeReady) return;
+    if (!NB || !nativeReady || fellBack) return;
     clearTimeout(mirrorT);
     const send = () => { try { NB.saveState({ json: JSON.stringify(S), force: !!opts.force }).catch(() => {}); } catch (e) { /* ignore */ } };
     if (opts.soft) mirrorT = setTimeout(send, 500); else send();
   }
   function persistLocal() { try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { return false; } }
   function save(opts = {}) {
+    // Undo steps are whole snapshots: a change that is not one of them ends them, so Undo can never wipe it.
+    if (!opts.force && undoStack.length) { undoStack.length = 0; if (undoFn) { undoFn = null; $('#toast').classList.remove('show'); } }
     S.savedAt = Date.now();
     fellBack = false;
     if (!persistLocal()) toast('Could not save on this device. Free up some space.');
@@ -241,7 +245,7 @@
   function rollMonth() {
     const m = thisMonth();
     if (m === seenMonth) return false;
-    seenMonth = m; viewMonth = m; selectedDow = -1; Object.keys(dueOverride).forEach(k => delete dueOverride[k]);
+    seenMonth = m; viewMonth = m; selectedDow = -1;
     return true;
   }
   let filter = 'all';
@@ -287,7 +291,7 @@
   const onceFor = (it, k, spent = 0) => { const a = (it.once || {})[k]; return a == null || (a === 0 && spent > 0) ? null : a; };
   function setOnce(it, k, amount) {
     it.once = Object.assign({}, it.once);
-    if (amount == null || amount === plannedFor(it, k)) delete it.once[k]; else it.once[k] = amount;
+    if (amount == null) delete it.once[k]; else it.once[k] = r2(amount);
   }
   function setPlanned(it, amount) {
     const m = thisMonth();
@@ -307,11 +311,11 @@
     let other = 0;
     let items = itemsFor(month);
     const active = new Set(items.map(i => i.id));
-    for (const e of es) { if (active.has(e.itemId)) by[e.itemId] = (by[e.itemId] || 0) + e.amount; else other += e.amount; }
-    const spent = sum(es, e => e.amount);
+    for (const e of es) { if (active.has(e.itemId)) by[e.itemId] = r2((by[e.itemId] || 0) + e.amount); else other = r2(other + e.amount); }
+    const spent = r2(sum(es, e => e.amount));
     items = items.map(it => {
       const a = it.fixed ? onceFor(it, month, by[it.id] || 0) : null;
-      return a == null ? it : Object.assign({}, it, { usual: it.planned, planned: a, skipped: a === 0 });
+      return a == null || a === it.planned ? it : Object.assign({}, it, { usual: it.planned, planned: a, skipped: a === 0 });
     });
     let planned = 0, committed = other, left = 0, varLeft = 0, overBy = 0;
     const groups = { needs: 0, wants: 0 };
@@ -412,20 +416,21 @@
   const invActive = (v, k) => v.from <= k && (!v.until || k <= v.until);
   const invMonthly = (v, k) => { let a = v.hist[0] ? v.hist[0].amount : 0; for (const r of v.hist) if (r.from <= k) a = r.amount; return a; };
   const invFor = k => S.invest.filter(v => invActive(v, k)).map(v => Object.assign({}, v, { monthly: invMonthly(v, k) }));
-  const invIn = (id, k) => sum(S.contribs.filter(c => c.invId === id && c.date.slice(0, 7) === k), c => c.amount);
+  const invIn = (id, k) => r2(sum(S.contribs.filter(c => c.invId === id && c.date.slice(0, 7) === k), c => c.amount));
   // What an investment holds now: the last value the user gave, plus what went in after that.
   const invValue = v => v.base + sum(S.contribs.filter(c => c.invId === v.id && (c.at || 0) > v.baseAt), c => c.amount)
     + sum(S.loans.flatMap(l => l.repays).filter(r => r.to === v.id && (r.at || 0) > v.baseAt), r => r.amount)
     - sum(S.loans.filter(l => l.from === v.id && (l.at || 0) > v.baseAt), l => l.amount);
   const investPlanned = k => sum(invFor(k), v => v.monthly);
+  // This month's investments, with any one-month amount. Plan, goals and the projection keep the usual one.
+  const invMonth = k => invFor(k).map(v => {
+    const a = onceFor(v, k, invIn(v.id, k));
+    return a == null || a === v.monthly ? v : Object.assign({}, v, { usual: v.monthly, monthly: a, skipped: a === 0 });
+  });
+  const invTapped = (id, k) => S.contribs.some(c => c.invId === id && c.via === 'pay' && c.date.slice(0, 7) === k);
   // A closed month counts only what actually went in; an open month also counts what is still to go in.
-  function investingIn(k, st) {
-    return sum(invFor(k), v => {
-      if (st.closed) return invIn(v.id, k);
-      const ov = dueOverride[`i:${v.id}:${k}`];
-      return ov != null ? invIn(v.id, k) + ov : Math.max(v.monthly, invIn(v.id, k));
-    });
-  }
+  // Tapping Invest settles the line at the amount put in, as Pay does for a bill.
+  const investingIn = (k, st) => sum(invMonth(k), v => st.closed || invTapped(v.id, k) ? invIn(v.id, k) : Math.max(v.monthly, invIn(v.id, k)));
   function monthMoney(k) {
     const st = stats(k), investing = investingIn(k, st);
     const lent = sum(S.loans.filter(l => l.from === 'cash' && l.date.slice(0, 7) === k), l => l.amount);
@@ -433,7 +438,6 @@
     return { st, investing, lent, back, left: st.income + back - st.committed - investing - lent };
   }
   function setInvMonthly(v, amount) { const m = thisMonth(); v.hist = v.hist.filter(h => h.from < m); v.hist.push({ from: m, amount }); }
-  const dueOverride = {};   // investment amounts changed for this month only, before tapping Invest
 
   /* ================= counters ================= */
   const shown = {};
@@ -499,7 +503,7 @@
     // Where the month's money goes. Investing and lending leave the account just like spending,
     // so the big number is what is actually left at the end of the month.
     const mm = monthMoney(viewMonth), investing = mm.investing, leftOver = mm.left, mn = mName(viewMonth);
-    const invs = invFor(viewMonth);
+    const invs = invMonth(viewMonth);
     const invDoneM = sum(invs, v => invIn(v.id, viewMonth)), toInvest = Math.max(investing - invDoneM, 0);
     const avail = st.income + mm.back;
     const outs = [['spent', st.spent], ['planned', st.left], ['invest', invDoneM], ['invest-plan', toInvest], ['lent', mm.lent]];
@@ -531,7 +535,7 @@
       <section class="hero rv" style="--i:${i++}">
         <button class="hero-head" data-act="hero-tip" aria-expanded="${heroTip}" aria-controls="heroTip" aria-label="${label}: ${inr(leftOver)}. Tap for how this is worked out">
           <span class="eyebrow">${label}${info}</span>
-          <span class="big ${leftOver < 0 ? 'neg' : ''}">${num(leftOver, 'h-left')}</span>
+          <span class="big ${leftOver < 0 ? 'neg' : ''}" style="--len:${inr(leftOver).length}">${num(leftOver, 'h-left')}</span>
         </button>
         <p class="hero-tip" id="heroTip" role="note" ${heroTip ? '' : 'hidden'}>${tip}</p>
         ${flow}
@@ -560,16 +564,18 @@
     const isPaid = b => st.settled.has(b.id) || (st.by[b.id] || 0) >= b.planned;
     const paidCount = bills.filter(isPaid).length;
     const due = sum(bills.filter(b => !isPaid(b)), b => Math.max(b.planned - (st.by[b.id] || 0), 0));
-    const billRows = [...bills, ...allBills.filter(x => x.skipped)].map(b => {
-      if (b.skipped) return `<div class="bill skipped">
-        <div class="name"><b>${esc(b.name)}</b><small>Skipped in ${mName(viewMonth)}</small></div>
-        <button class="pay" data-act="unskip" data-item="${b.id}" aria-label="Bring back ${esc(b.name)} for ${mName(viewMonth)}">Bring back</button>
+    const dueButton = (key, x, due) => `<button class="due" data-act="edit-due" data-key="${key}" data-amt="${due}" aria-label="Change or skip ${esc(x.name)} for ${mName(viewMonth)}, now ${inrX(due)}">${inrX(due)}${pencil}</button>${x.usual != null ? ` <span class="muted">usually ${inr(x.usual)}</span>` : ''}`;
+    const bringBack = (kind, x) => `<button class="pay" data-act="unskip" data-kind="${kind}" data-item="${x.id}" aria-label="Bring back ${esc(x.name)} for ${mName(viewMonth)}">Bring back</button>`;
+    const skippedRow = (kind, x) => `<div class="bill skipped" data-row="${kind}:${x.id}:${viewMonth}">
+        <div class="name"><b>${esc(x.name)}</b><small>Skipped in ${mName(viewMonth)}</small></div>${bringBack(kind, x)}
       </div>`;
+    const billRows = [...bills, ...allBills.filter(x => x.skipped)].map(b => {
+      if (b.skipped) return skippedRow('b', b);
       const s = st.by[b.id] || 0, paid = isPaid(b), part = s > 0 && !paid, extra = s - b.planned;
-      const key = `b:${b.id}:${viewMonth}`, dueNow = Math.max(b.planned - s, 0);
-      const dueBtn = `<button class="due" data-act="edit-due" data-key="${key}" data-amt="${dueNow}" aria-label="Change or skip ${esc(b.name)} for ${mName(viewMonth)}, now ${inr(dueNow)}">${inrX(dueNow)}${pencil}</button>${b.usual != null ? ` <span class="muted">${mName(viewMonth).slice(0, 3)} only, usually ${inr(b.usual)}</span>` : ''}`;
-      const sub = paid ? (extra > 0 && !st.settled.has(b.id) ? `${inrX(s)} paid, <span class="over-t">${inrX(extra)} over</span>` : `${inrX(s)} paid`) : part ? `${inrX(s)} paid, ${dueBtn} due` : dueBtn;
-      return `<div class="bill ${paid ? 'paid' : ''}">
+      const key = `b:${b.id}:${viewMonth}`, dueNow = r2(Math.max(b.planned - s, 0));
+      const dueBtn = dueButton(key, b, dueNow);
+      const sub = paid ? (extra > 0 && !st.settled.has(b.id) ? `${inrX(s)} paid, <span class="over-t">${inrX(extra)} over</span>` : `${inrX(s)} paid${b.usual > s && !st.settled.has(b.id) ? `. <button class="link inline-link" data-act="unskip" data-kind="b" data-item="${b.id}">Use ${inr(b.usual)} again</button>` : ''}`) : part ? `${inrX(s)} paid, ${dueBtn} due` : dueBtn;
+      return `<div class="bill ${paid ? 'paid' : ''}" data-row="${key}">
         <div class="name"><b>${esc(b.name)}</b><small>${sub}</small></div>
         <button class="pay ${paid ? 'done' : ''} ${justPaid === b.id ? 'just' : ''}" data-act="${paid ? 'unpay' : 'pay'}" data-item="${b.id}" aria-pressed="${paid}" aria-label="${paid ? `${esc(b.name)} paid. Tap to mark unpaid` : `Pay ${esc(b.name)}, ${inr(dueNow)}`}">${paid ? `${tick}Paid` : 'Pay'}</button>
       </div>`;
@@ -590,16 +596,15 @@
       </button>`;
     }).join('');
     // Investments: one tap when the month's amount goes in; the amount can be changed for this month first.
-    const invShown = invs.filter(v => v.monthly > 0 || invIn(v.id, viewMonth) > 0);
-    const invSettled = v => S.contribs.some(c => c.invId === v.id && c.via === 'pay' && c.date.slice(0, 7) === viewMonth);
-    const invIsDone = v => invSettled(v) || (invIn(v.id, viewMonth) >= v.monthly && invIn(v.id, viewMonth) > 0);
+    const invAll = invs.filter(v => v.monthly > 0 || v.skipped || invIn(v.id, viewMonth) > 0), invShown = invAll.filter(v => !v.skipped);
+    const invIsDone = v => invTapped(v.id, viewMonth) || (invIn(v.id, viewMonth) >= v.monthly && invIn(v.id, viewMonth) > 0);
     const invDone = invShown.filter(invIsDone).length;
-    const invRows = invShown.map(v => {
+    const invRows = [...invShown, ...invAll.filter(v => v.skipped)].map(v => {
+      if (v.skipped) return skippedRow('i', v);
       const put = invIn(v.id, viewMonth), done = invIsDone(v);
-      const key = `i:${v.id}:${viewMonth}`, dueNow = dueOverride[key] != null ? dueOverride[key] : Math.max(v.monthly - put, 0);
-      const dueBtn = `<button class="due" data-act="edit-due" data-key="${key}" data-amt="${dueNow}" aria-label="Change this month's amount for ${esc(v.name)}, now ${inr(dueNow)}">${inrX(dueNow)}</button>${dueOverride[key] != null ? ' <span class="muted">this month</span>' : ''}`;
+      const key = `i:${v.id}:${viewMonth}`, dueNow = r2(Math.max(v.monthly - put, 0)), dueBtn = dueButton(key, v, dueNow);
       const sub = done ? `${inrX(put)} invested` : put > 0 ? `${inrX(put)} in, ${dueBtn} to go` : dueBtn;
-      return `<div class="bill inv-row ${done ? 'paid' : ''}">
+      return `<div class="bill inv-row ${done ? 'paid' : ''}" data-row="${key}">
         <div class="name"><b>${esc(v.name)}</b><small>${sub}</small></div>
         <button class="pay ${done ? 'done' : ''} ${justPaid === v.id ? 'just' : ''}" data-act="${done ? 'uninvest' : 'invest'}" data-inv="${v.id}" aria-pressed="${done}" aria-label="${done ? `${esc(v.name)} invested. Tap to undo` : `Invest ${inr(dueNow)} in ${esc(v.name)}`}">${done ? `${tick}Invested` : 'Invest'}</button>
       </div>`;
@@ -646,7 +651,7 @@
       ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your income and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
       ${sec('Fixed costs', !bills.length && allBills.length ? 'all skipped' : bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
-      ${sec('Investments', invShown.length ? `${invDone} of ${invShown.length} done${invDue ? `, ${inr(invDue)} to go` : ''}` : '', invRows)}
+      ${sec('Investments', !invShown.length && invAll.length ? 'all skipped' : invShown.length ? `${invDone} of ${invShown.length} done${invDue ? `, ${inr(invDue)} to go` : ''}` : '', invRows)}
       ${sec('Variable costs', `${inr(leftOf(variable))} ${st.closed ? 'under' : 'left'}`, catRows(variable))}
       ${other}${fundBit}`;
   }
@@ -800,7 +805,7 @@
         <button class="mrow" data-act="toggle-m" aria-expanded="false">
           <span>${mName(r.m).slice(0, 3)}${r.m.slice(0, 4) !== thisMonth().slice(0, 4) ? ` ${r.m.slice(2, 4)}` : ''}</span>
           <span class="bar ${r.saved < 0 ? 'is-over' : ''}" style="--i:${i}"><i style="--w:${Math.abs(r.saved) / maxSaved * 100}%"></i></span>
-          <span class="num ${r.saved < 0 ? 'over-t' : ''}">${inr(r.saved)}<small>${r.isNow ? 'on track' : `${pct(r.saved, r.st.income)}% saved`}</small></span>
+          <span class="num ${r.saved < 0 ? 'over-t' : ''}">${inr(r.saved)}<small>${r.isNow ? (r.saved < 0 ? 'over so far' : 'on track') : `${pct(r.saved, r.st.income)}% saved`}</small></span>
         </button>
         <div class="mdetail"><div><ul>
           <li>Take-home<b>${inr(r.st.income)}</b></li>
@@ -996,7 +1001,6 @@
             <button class="secondary" data-act="restore-file" aria-describedby="restoreHint">Restore from a file</button>
             <button class="secondary" data-act="copy-backup">Copy backup</button>
           </div>
-          <input type="file" id="restoreFile" hidden>
           <p class="muted" id="restoreHint" style="font-size:12.5px;margin-top:8px">${native ? 'In the file picker, open the menu and go to Documents, then Ample. Backups from before the rename are in Documents, then Nest.' : ''}</p>
           <details class="paste-restore"><summary class="muted" style="font-size:13px;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
             <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text" style="margin-top:10px"></textarea>
@@ -1017,11 +1021,11 @@
     if (!side || getComputedStyle(side).display === 'none') return;
     const st = stats(thisMonth());
     const recent = [...S.entries].sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 5);
-    const due = st.items.filter(b => b.fixed && b.planned > 0 && (st.by[b.id] || 0) < b.planned);
+    const due = st.items.filter(b => b.fixed && b.planned > 0 && !st.settled.has(b.id) && (st.by[b.id] || 0) < b.planned);
     const monthBit = view === 'home'
       ? (due.length ? `<section><h2>Fixed costs due</h2><dl>${due.map(b => `<dt>${esc(b.name)}</dt><dd>${inr(b.planned - (st.by[b.id] || 0))}</dd>`).join('')}</dl></section>` : '')
       : (() => { const mm = monthMoney(thisMonth()); return `<section><h2>This month</h2><span class="v ${mm.left < 0 ? 'over-t' : ''}">${num(mm.left, 's-left')}</span><p>left at month end</p>
-        <dl><dt>Spent</dt><dd>${inr(st.spent)}</dd><dt>Still planned</dt><dd>${inr(st.left)}</dd><dt>Invested</dt><dd>${inr(mm.investing)}</dd>${mm.lent ? `<dt>Lent</dt><dd>${inr(mm.lent)}</dd>` : ''}${st.overBy ? `<dt>Over budget</dt><dd class="over-t">${inr(st.overBy)}</dd>` : ''}</dl></section>`; })();
+        <dl><dt>Spent</dt><dd>${inr(st.spent)}</dd><dt>Still planned</dt><dd>${inr(st.left)}</dd><dt>Invested</dt><dd>${inr(sum(invFor(thisMonth()), v => invIn(v.id, thisMonth())))}</dd>${mm.lent ? `<dt>Lent</dt><dd>${inr(mm.lent)}</dd>` : ''}${st.overBy ? `<dt>Over budget</dt><dd class="over-t">${inr(st.overBy)}</dd>` : ''}</dl></section>`; })();
     const openL = S.loans.filter(l => outOf(l) > 0);
     const lentBit = openL.length ? `<section><h2>Lent out</h2><span class="v">${inr(sum(openL, outOf))}</span><p>with ${plural(new Set(openL.map(l => l.name.trim().toLowerCase())).size, 'person', 'people')}. <button class="link" data-act="open-lent">See who</button></p></section>` : '';
     side.innerHTML = `
@@ -1141,8 +1145,8 @@
     let i = 0;
 
     // Bills are known in advance; habits show up in everyday spending, so most of this page looks at that.
-    const isBill = id => { const it = itemOf(id); return !!(it && it.fixed); };
-    const flexEs = st.es.filter(e => !isBill(e.itemId));
+    const isBill = (id, m) => { const it = itemOf(id); return !!(it && fixedFor(it, m)); };
+    const flexEs = st.es.filter(e => !isBill(e.itemId, viewMonth));
     const flexSpent = sum(flexEs, e => e.amount);
     const flexPlan = sum(st.items.filter(x => !x.fixed), x => x.planned);
     const billsSpent = st.spent - flexSpent;
@@ -1191,7 +1195,7 @@
             <span><i class="${paceOver ? 'sw-over' : 'sw-save'}"></i>Spent (${inr(running)})</span>
             ${flexPlan > 0 ? `<span><i class="sw-dash"></i>Even pace to ${inr(flexPlan)}</span>` : ''}
           </div>
-          <p class="chart-note"><b>${inr(flexSpent / daysElapsed)}</b> a day so far. Fixed costs are left out.</p>
+          <p class="chart-note"><b>${inr(running / daysElapsed)}</b> a day so far. Fixed costs are left out.</p>
         </div>
       </section>`;
 
@@ -1201,7 +1205,7 @@
     const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     // One month of weekdays is noise, so the pattern uses the last 3 months.
     const dowFrom = addMonths(viewMonth, -2);
-    const dowEs = S.entries.filter(e => { const m = e.date.slice(0, 7); return m >= dowFrom && m <= viewMonth && e.date <= todayISO() && !isBill(e.itemId); });
+    const dowEs = S.entries.filter(e => { const m = e.date.slice(0, 7); return m >= dowFrom && m <= viewMonth && e.date <= todayISO() && !isBill(e.itemId, m); });
     const byDow = [0, 0, 0, 0, 0, 0, 0], dowCounts = [0, 0, 0, 0, 0, 0, 0];
     dowEs.forEach(e => { const d = new Date(e.date + 'T00:00:00').getDay(); byDow[d] += e.amount; dowCounts[d] += 1; });
     let peakDow = -1, peakAmt = 0;
@@ -1264,7 +1268,7 @@
     const trendMonths = [];
     for (let k = trendStart; k <= trendEnd; k++) trendMonths.push(mKey(k));
     const trendRows = trendMonths.map(m => { const s2 = stats(m); return { m, spent: s2.spent, saved: s2.onTrack }; });
-    const maxBar = Math.max(1, ...trendRows.map(r => Math.max(r.spent, Math.abs(r.saved))));
+    const maxBar = Math.max(1000, ...trendRows.map(r => Math.max(r.spent, Math.abs(r.saved))));
     const avgSpend = sum(trendRows, r => r.spent) / Math.max(trendRows.length, 1);
     const avgSave = sum(trendRows, r => r.saved) / Math.max(trendRows.length, 1);
     const tW = 320, tH = 158, tL = 44, tR = 10, tT = 16, tB = 26, tPlotH = tH - tT - tB, tPlotW = tW - tL - tR;
@@ -1308,7 +1312,7 @@
     }
     if (prevSt) {
       const cut = isNow ? daysElapsed : 31;
-      const upTo = (m, n) => sum(S.entries.filter(e => e.date.slice(0, 7) === m && +e.date.slice(8, 10) <= n && !isBill(e.itemId)), e => e.amount);
+      const upTo = (m, n) => sum(S.entries.filter(e => e.date.slice(0, 7) === m && +e.date.slice(8, 10) <= n && !isBill(e.itemId, m)), e => e.amount);
       const nowFlex = upTo(viewMonth, cut), prevFlex = upTo(prevM, cut);
       if (prevFlex > 0 && nowFlex > 0) {
         const d = nowFlex - prevFlex, rel = Math.round(Math.abs(d) / prevFlex * 100);
@@ -1413,7 +1417,9 @@
   }
 
   const PAGES = { home: viewHome, activity: viewActivity, insights: viewInsights, goals: viewGoals, lent: viewLent, plan: viewPlan };
+  let drawnOn = '';
   function render(enter = false, dir = 0) {
+    drawnOn = todayISO();
     renderNav();
     document.body.dataset.view = view;
     const main = $('#main');
@@ -1517,6 +1523,7 @@
   function openSheet(itemId, entry, prefill) {
     if (rollMonth()) render();
     const wasOpen = sheet.classList.contains('open');
+    if (!wasOpen) sheetOpener = document.activeElement;
     sh.editing = entry ? entry.id : null;
     sh.all = false;
     sh.item = entry ? (itemOf(entry.itemId) ? entry.itemId : 'other') : (itemId || chipOrder()[0]?.id || 'other');
@@ -1526,7 +1533,7 @@
     $('#sheetTitle').textContent = entry ? 'Edit spend' : 'Add spend';
     $('#fDelete').hidden = !entry;
     $('#fLend').hidden = !!entry;
-    $('#fItems').scrollLeft = 0;
+    $('#fItems').scrollLeft = 0; $('.sheet-panel').scrollTop = 0;
     renderChips(); renderDate(); renderAmt(false);
     sheet.style.setProperty('--drag', '0px');
     sheet.classList.add('open');
@@ -1536,13 +1543,15 @@
     setTimeout(() => { const p = $('.sheet-panel'); if (p) p.focus({ preventScroll: true }); }, 60);
     if (!wasOpen) { closingPop = false; history.pushState({ sheet: 1 }, ''); }
   }
-  let closingPop = false;
+  let closingPop = false, sheetOpener = null;
   function closeSheet(fromPop) {
     if (!sheet.classList.contains('open')) return;
     sheet.classList.remove('open');
     sheet.setAttribute('aria-hidden', 'true');
     if (document.activeElement) document.activeElement.blur();
     sheet.inert = true; $('.app').inert = false; $('.tabbar').inert = false; $('.fab').inert = false;
+    if (sheetOpener && sheetOpener.isConnected && sheetOpener !== document.body) sheetOpener.focus({ preventScroll: true });
+    sheetOpener = null;
     if (!fromPop && history.state && history.state.sheet) { closingPop = true; history.back(); }
   }
   window.addEventListener('popstate', () => { if (closingPop) { closingPop = false; return; } closeSheet(true); });
@@ -1555,15 +1564,18 @@
     const existing = sh.editing && S.entries.find(x => x.id === sh.editing);
     const before = JSON.stringify(S), monthBefore = viewMonth;
     // Rent paid with one tap, then added again with its real date: the same payment, so it moves to that date.
+    let sameDay = false;
     const tapped = !existing && fixedFor(itemOf(itemId) || {}, date.slice(0, 7))
-      && S.entries.find(x => x.via === 'pay' && x.itemId === itemId && x.amount === amount && x.date !== date && x.date.slice(0, 7) === date.slice(0, 7));
+      && S.entries.find(x => x.via === 'pay' && x.itemId === itemId && r2(x.amount) === r2(amount) && x.date.slice(0, 7) === date.slice(0, 7));
     if (existing) {
       // Correcting only the date or note keeps a bill marked as paid.
-      if (existing.itemId !== itemId || existing.amount !== amount) delete existing.via;
+      if (existing.itemId !== itemId || r2(existing.amount) !== r2(amount)) delete existing.via;
       Object.assign(existing, { itemId, amount, note, date });
-    } else if (tapped) { tapped.date = date; if (note) tapped.note = note; }
+    } else if (tapped) { sameDay = tapped.date === date; tapped.date = date; if (note) tapped.note = note; }
     else { const nid = uid(); S.entries.push({ id: nid, itemId, amount, note, date, at: Date.now() }); justAdded = { id: nid, itemId }; setTimeout(() => { justAdded = null; }, 2600); }
-    save();
+    undoStack.push({ before, afterUndo: () => { viewMonth = monthBefore; } });
+    if (undoStack.length > 10) undoStack.shift();
+    save({ force: true });
     haptic('MEDIUM');
     closeSheet();
     if (!searchAll) viewMonth = date.slice(0, 7);
@@ -1572,7 +1584,7 @@
     render();
     const lineNow = itemsFor(date.slice(0, 7)).find(x => x.id === itemId);
     const leftNow = lineNow && lineNow.planned > 0 && !lineNow.fixed ? lineNow.planned - (stats(date.slice(0, 7)).by[itemId] || 0) : null;
-    toast(existing ? 'Spend updated' : tapped ? `${itemName(itemId)} was already paid. Moved to ${shortDate(date)}` : `${inrX(amount)} added to ${itemName(itemId)}${leftNow === null ? '' : leftNow >= 0 ? `. ${inr(leftNow)} left` : `. ${inr(-leftNow)} over`}`, true, () => { S = JSON.parse(before); viewMonth = monthBefore; save({ force: true }); render(); });
+    showUndo(existing ? 'Spend updated' : tapped ? (sameDay ? `${itemName(itemId)} is already paid on ${shortDate(date)}` : `${itemName(itemId)} payment moved to ${shortDate(date)}`) : `${inrX(amount)} added to ${itemName(itemId)}${leftNow === null ? '' : leftNow >= 0 ? `. ${inr(leftNow)} left` : `. ${inr(-leftNow)} over`}`, true);
   });
 
   // Swipe the sheet down to close it
@@ -1622,7 +1634,6 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.classList.remove('show'); undoFn = null; }, undo ? 5000 : 2400);
   }
-  const undoStack = [];   // snapshots taken before each undoable action, newest last
   function withUndo(msg, change, afterUndo) {
     const before = JSON.stringify(S);
     change(); save({ force: true }); render();
@@ -1631,8 +1642,8 @@
     if (undoStack.length > 10) undoStack.shift();
     showUndo(msg);
   }
-  function showUndo(msg) {
-    toast(msg, () => {
+  function showUndo(msg, ok) {
+    toast(msg, ok, () => {
       const u = undoStack.pop(); if (!u) return;
       S = JSON.parse(u.before); if (u.afterUndo) u.afterUndo(); save({ force: true }); render();
       if (undoStack.length) setTimeout(() => showUndo('Undone. Undo again for the step before'), 50);
@@ -1655,8 +1666,8 @@
   let pendingRestore = null;
   const unreadableRaw = () => { try { return localStorage.getItem(KEY + '.unreadable'); } catch (e) { return null; } };
   function restoreFrom(raw) {
-    let s; try { s = JSON.parse(raw); } catch (e) { toast('That is not a Ample backup'); return; }
-    if (!valid(s)) { toast('That is not a Ample backup'); return; }
+    let s; try { s = JSON.parse(raw); } catch (e) { toast('That is not an Ample backup'); return; }
+    if (!valid(s)) { toast('That is not an Ample backup'); return; }
     try { s = normalize(migrate(s)); } catch (e) { toast('That backup is damaged'); return; }
     pendingRestore = s;
     if (view !== 'plan') view = 'plan';
@@ -1695,10 +1706,11 @@
       if (!isDay(date) || date > maxDayISO()) { toast(`Pick a date up to ${shortDate(maxDayISO())}`); return; }
       const editing = lendForm !== 'new' ? S.loans.find(x => x.id === lendForm) : null;
       if (editing && amount < repaidOf(editing)) { toast(`${inrX(repaidOf(editing))} has already come back`); $('#lnAmt').focus(); return; }
+      if (editing && editing.repays.some(r => r.date < date)) { toast(`Some came back on ${dayLabel([...editing.repays].map(r => r.date).sort()[0])}. Pick that day or earlier`); return; }
       let from = lendFrom;
       if (from !== 'cash') {
         const v = S.invest.find(x => x.id === from);
-        if (!v) from = 'cash';
+        if (!v) from = editing ? editing.from : 'cash';   // taken from an investment since removed
         else { const have = invValue(v) + (editing && editing.from === v.id ? editing.amount : 0); if (amount > have) { toast(`${v.name} has ${inr(have)}`); return; } }
       }
       haptic('MEDIUM'); lendForm = null; lendPrefill = '';
@@ -1737,7 +1749,7 @@
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
       const st = stats(viewMonth), line = st.items.find(x => x.id === it.id);
-      const amount = Math.max((line ? line.planned : plannedFor(it, viewMonth)) - (st.by[it.id] || 0), 0); if (!amount) return;
+      const amount = r2(Math.max((line ? line.planned : plannedFor(it, viewMonth)) - (st.by[it.id] || 0), 0)); if (!amount) return;
       const date = defaultDate();
       haptic('MEDIUM'); justPaid = it.id;
       withUndo(`${it.name} paid, ${inr(amount)}`, () => S.entries.push({ id: uid(), itemId: it.id, amount, note: '', date, at: Date.now(), via: 'pay' }));
@@ -1757,9 +1769,8 @@
     filter: t => { filter = t.dataset.f; render(); },
     invest: t => {
       const v = S.invest.find(x => x.id === t.dataset.inv); if (!v) return;
-      const key = `i:${v.id}:${viewMonth}`;
-      const amount = dueOverride[key] != null ? dueOverride[key] : Math.max(invMonthly(v, viewMonth) - invIn(v.id, viewMonth), 0); if (!amount) return;
-      delete dueOverride[key];
+      const line = invMonth(viewMonth).find(x => x.id === v.id);
+      const amount = r2(Math.max((line ? line.monthly : invMonthly(v, viewMonth)) - invIn(v.id, viewMonth), 0)); if (!amount) return;
       haptic('MEDIUM'); justPaid = v.id;
       withUndo(`${inr(amount)} invested in ${v.name}`, () => S.contribs.push({ id: uid(), invId: v.id, amount, date: defaultDate(), at: Date.now(), via: 'pay' }));
     },
@@ -1775,23 +1786,23 @@
       inp.setAttribute('aria-label', 'Amount for this month only');
       const [kind, id, month] = t.dataset.key.split(':'), row = t.closest('.bill');
       t.replaceWith(inp);
-      if (kind === 'b' && row && month >= thisMonth()) {
-        const it = itemOf(id), bar = document.createElement('div');
+      if (row && month >= thisMonth()) {
+        const it = lineOf(kind, id), bar = document.createElement('div');
         bar.className = 'once-bar';
-        bar.innerHTML = `<span>For ${mName(month)} only</span><button type="button" class="link" data-act="skip-bill" data-item="${id}" aria-label="Skip ${esc(it ? it.name : '')} in ${mName(month)}">Skip ${mName(month)}</button>`;
+        bar.innerHTML = `<span>For ${mName(month)} only</span><button type="button" class="link" data-act="skip-bill" data-kind="${kind}" data-item="${id}" aria-label="Skip ${esc(it ? it.name : '')} in ${mName(month)}">Skip ${mName(month)}</button>`;
         row.appendChild(bar);
       }
       inp.focus(); inp.select();
     },
     'skip-bill': t => {
-      const it = itemOf(t.dataset.item); if (!it) return;
+      const it = lineOf(t.dataset.kind, t.dataset.item); if (!it) return;
       const inp = document.querySelector('.due-input'); if (inp) inp.dataset.due = '';   // the half-typed amount no longer applies
       haptic();
       // Part-paid costs keep what was paid and drop the rest.
-      withUndo(`${it.name} skipped in ${mName(viewMonth)}`, () => setOnce(it, viewMonth, stats(viewMonth).by[it.id] || 0));
+      withUndo(`${it.name} skipped in ${mName(viewMonth)}`, () => setOnce(it, viewMonth, putIn(t.dataset.kind, it.id, viewMonth)));
     },
     unskip: t => {
-      const it = itemOf(t.dataset.item); if (!it) return;
+      const it = lineOf(t.dataset.kind, t.dataset.item); if (!it) return;
       haptic(); withUndo(`${it.name} is back in ${mName(viewMonth)}`, () => setOnce(it, viewMonth, null));
     },
     'add-src': () => {
@@ -1906,7 +1917,7 @@
       }
       // Ends the line from this month on; earlier months keep it. A line added this month is simply removed.
       withUndo(`${it.name} removed from ${mName(thisMonth())} on`, () => {
-        if ((it.from || '') >= thisMonth()) S.items = S.items.filter(i => i.id !== it.id);
+        if (startOf(it) >= thisMonth()) S.items = S.items.filter(i => i.id !== it.id);
         else it.until = addMonths(thisMonth(), -1);
       });
     },
@@ -2049,7 +2060,10 @@
 
   if (Cap && Cap.Plugins && Cap.Plugins.App) {
     const App = Cap.Plugins.App;
+    const typing = () => document.querySelector('.due-input:not([data-closed])');
     App.addListener('backButton', () => {
+      const open = typing();
+      if (open) { open.blur(); commitDue(open); return; }
       if (document.body.classList.contains('touring')) endTour();
       else if (sheet.classList.contains('open')) closeSheet();
       else if (view === 'goals' && goalId) { goalId = null; render(true, -1); }
@@ -2057,13 +2071,13 @@
       else if (view === 'lent' && (lendForm || recvFor)) { lendForm = null; recvFor = null; render(); }
       else if (view === 'lent') lentBack();
       else if (view !== 'home') go('home');
-      else if (viewMonth > thisMonth()) { viewMonth = thisMonth(); haptic(); render(true, -1); }
+      else if (viewMonth !== thisMonth()) { const d = viewMonth > thisMonth() ? -1 : 1; viewMonth = thisMonth(); haptic(); render(true, d); }
       else App.exitApp();
     });
     App.addListener('appUrlOpen', e => handleLink(e && e.url));
     App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
-    App.addListener('resume', () => { const rolled = rollMonth(); if (!sheet.classList.contains('open') || rolled) render(); if (!nativeReady) reconcile(); else autoBackup(); });
-    App.addListener('pause', () => { lastFlush = Date.now(); mirror(); });
+    App.addListener('resume', () => { const rolled = rollMonth(); if (rolled || (drawnOn !== todayISO() && !sheet.classList.contains('open'))) render(); else if (view === 'plan') loadBackupStatus(); if (!nativeReady) reconcile(); else autoBackup(); });
+    App.addListener('pause', () => { commitDue(typing()); lastFlush = Date.now(); mirror(); });
   }
 
   let wide = matchMedia('(min-width: 960px)').matches;
@@ -2105,24 +2119,52 @@
       else if (el.dataset.inv) { const v = S.invest.find(x => x.id === el.dataset.inv); el.value = inr(!v ? toNum(el.value) : el.dataset.k === 'value' ? invValue(v) : invMonthly(v, thisMonth())); }
       else { const it = itemOf(el.dataset.item); el.value = inr(it ? it.planned : toNum(el.value)); }
     }
-    // A this-month amount typed on Home: keep it for this month only. The short delay lets a tap on Pay land first.
-    if (el.classList && el.classList.contains('due-input')) {
-      const n = toNum(el.value), k = el.dataset.due;
-      if (k && el.value.trim() !== '' && n >= 0 && String(n) !== String(+el.dataset.orig)) {
-        const [kind, id, month] = k.split(':'), it = kind === 'b' && itemOf(id);
-        // A fixed cost's amount is saved for its month: what was already paid plus what is now due.
-        if (it) { setOnce(it, month, (stats(month).by[id] || 0) + n); save(); } else dueOverride[k] = n;
-      }
-      setTimeout(() => { if (view === 'home') { render(); lockUntil = 0; } }, 180);   // a quick tap on Pay or Invest must still count
-    }
+    if (!el.closest || !(el.classList.contains('due-input') || el.dataset.act === 'skip-bill')) return;
+    const row = el.closest('.bill');
+    if (row && e.relatedTarget && row.contains(e.relatedTarget) && e.relatedTarget.closest('.due-input, [data-act="skip-bill"]')) return;   // moving between the amount and Skip
+    commitDue(row && row.querySelector('.due-input'));
   });
+  let pressed = false;
+  document.addEventListener('pointerdown', () => { pressed = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { pressed = false; }, true));
+  const lineOf = (kind, id) => kind === 'i' ? S.invest.find(v => v.id === id) : itemOf(id);
+  const putIn = (kind, id, k) => kind === 'i' ? invIn(id, k) : stats(k).by[id] || 0;
+  // A this-month amount typed on Home: keep it for its month only.
+  function commitDue(inp) {
+    if (!inp || inp.dataset.closed) return;
+    inp.dataset.closed = '1';
+    const n = toNum(inp.value), key = inp.dataset.due;
+    if (key && /\d/.test(inp.value) && n >= 0 && String(n) !== String(+inp.dataset.orig)) {
+      const [kind, id, month] = key.split(':'), it = lineOf(kind, id);
+      // The amount is saved for its month: what already went out plus what is now due. Typing 0 skips it.
+      const put = () => setOnce(it, month, putIn(kind, id, month) + n);
+      if (it && n === 0) { withUndo(`${it.name} skipped in ${mName(month)}`, put); lockUntil = 0; }
+      else if (it) { put(); save(); }
+    }
+    // Redraw once the finger is up, so a tap on Pay or Invest that ended the edit still lands.
+    const settle = () => {
+      if (pressed) { setTimeout(settle, 60); return; }
+      if (view !== 'home') return;
+      const next = document.querySelector('.due-input:not([data-closed])'), old = inp.closest('.bill');
+      if (!next) { render(); lockUntil = 0; return; }
+      if (!old || !old.isConnected) return;
+      const tmp = document.createElement('div'); tmp.innerHTML = viewHome();   // another amount is being typed: redraw this row only
+      const fresh = tmp.querySelector(`[data-row="${key || old.dataset.row}"]`); if (fresh) old.replaceWith(fresh);
+    };
+    setTimeout(settle, 180);
+  }
   document.addEventListener('mousedown', e => { if (e.target.closest && e.target.closest('[data-act="skip-bill"]')) e.preventDefault(); });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.shiftKey || !e.target.classList.contains('due-input')) return;
+    const skip = e.target.closest('.bill').querySelector('[data-act="skip-bill"]'); if (skip) { e.preventDefault(); skip.focus(); }
+  });
   document.addEventListener('keydown', e => { const el = e.target; if (el.classList && el.classList.contains('due-input') && (e.key === 'Enter' || e.key === 'Escape')) { if (e.key === 'Escape') el.value = el.dataset.orig; el.blur(); } });
   let lastFlush = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && Date.now() - lastFlush > 1500) mirror();
     if (!document.hidden && rollMonth()) render();
   });
+  setInterval(() => { if (!document.hidden && !sheet.classList.contains('open') && !document.querySelector('.due-input') && thisMonth() !== seenMonth) { rollMonth(); render(); } }, 20000);
   // The page shrinks when the on-screen keyboard opens; give that space to the content.
   let fullH = window.innerHeight, fullW = window.innerWidth;
   window.addEventListener('resize', () => {
@@ -2201,7 +2243,7 @@
           const fresh = S.entries.filter(e => !known.has(e.id) && (e.at || 0) >= bootAt);
           S = n; S.entries.push(...fresh);
           fellBack = false; persistLocal(); render();
-          if (bootFellBack) toast('Your data was restored from the copy on this phone');
+          if (bootFellBack && [n.entries, n.items, n.sources, n.goals, n.invest, n.loans].some(x => x.length)) toast('Your data was restored from the copy on this phone');
         }
       }
     } catch (e) { read = false; }

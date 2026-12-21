@@ -12,7 +12,7 @@ These findings come from the UX review on 30 Nov 2026, which scored the app 6.5/
 
 ## Polish (when convenient)
 - [ ] **Add spend sheet:** item chips wrap instead of scrolling sideways, "Other" is always visible, and fixed costs come last.
-- [ ] **Toasts:** wrap to two lines instead of cutting off ("₹1,080 over" gets hidden), and always show in the same position.
+- [x] **Toasts:** wrap to two lines instead of cutting off ("₹1,080 over" gets hidden), and always show in the same position.
 - [ ] **Goals list:** show "Target Jun 2029" with "on pace for Nov 2034" underneath, not the projected date alone.
 - [ ] **Lending words:** use "Lend" and "Got back" everywhere. Today the Lent page says "Add loan", "Got money back" and "Add".
 - [x] **Lent stat:** when something is lent this month, fold it into the hero tip instead of a fifth stat on its own row.
@@ -22,6 +22,12 @@ These findings come from the UX review on 30 Nov 2026, which scored the app 6.5/
 - [ ] **Bottom padding:** lists get enough room at the bottom that the floating Add spend button never covers an amount.
 - [ ] **Page fades:** make them about half as long.
 - [ ] **Activity:** the selected filter chip stays in view.
+
+From the full test on 21 Dec 2026:
+- [ ] **Bill paid by tap, then added with a different amount:** both count, as a second payment. Decide whether the new one should replace the first.
+- [ ] **Goal amounts:** the keyboard's Go key does nothing.
+- [ ] **Tour replayed from Plan:** Skip lands on Home instead of going back to Plan.
+- [ ] **Undo message** can cover the Create goal button for a few seconds.
 
 ## Bigger (separate pieces of work)
 - [ ] **Change only next month's budget.** Plan edits can start "from December" when you're planning ahead. Today every edit applies from the current month.
