@@ -47,7 +47,7 @@ Updates install over the old version and keep your data.
 
 ## Privacy and backups
 
-Everything is stored on your phone, and Ample uploads nothing. It backs itself up about twice a day to `Documents/Ample`, keeping the latest 30 backups plus the first of each month. You can restore any of them from **Plan > Backup**.
+Everything is stored on your phone, and Ample itself uploads nothing. If you have Google's phone backup turned on, Android may include Ample's data in it, as it does for other apps. It backs itself up about twice a day to `Documents/Ample`, keeping the latest 30 backups plus the first of each month. You can restore any of them from **Plan > Backup**.
 
 ## Development
 
@@ -68,3 +68,7 @@ npx cap sync android   # copy the web app into the Android project
 Every push to `main` builds a signed APK with GitHub Actions and publishes it as a release. A fork needs its own signing key in the `NEST_KEYSTORE_B64` and `NEST_KEYSTORE_PASSWORD` repository secrets.
 
 Ample was first called Nest, so the package id is still `com.drakunal.nest`. Planned work is in [BACKLOG.md](BACKLOG.md).
+
+## License
+
+Ample is open source under the [MIT License](LICENSE). The bundled fonts, Newsreader and Figtree, use the SIL Open Font License; their licence files are in `www/fonts/`.

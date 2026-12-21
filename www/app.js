@@ -123,6 +123,8 @@
   const numOr = (v, d) => (typeof v === 'number' && Number.isFinite(v)) ? v : d;
   const cleanOnce = o => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, a]) => isMonth(k) && numOr(a, -1) >= 0).map(([k, a]) => [k, Math.min(a, 1e10)]));
   const clampN = (v, lo, hi, d) => Math.min(Math.max(numOr(v, d), lo), hi);
+  // Ids go straight into the page, so a backup file from someone else must not be able to smuggle markup in through them.
+  const safeId = v => (typeof v === 'string' || typeof v === 'number') ? String(v).replace(/[^\w:.-]/g, '').slice(0, 64) : '';
   // Repairs anything missing or out of range so a bad file can never break a screen.
   function normalize(s) {
     s.created = isMonth(s.created) ? s.created : thisMonth();
@@ -130,7 +132,7 @@
     if (!s.incomes.length) s.incomes = [{ from: s.created, amount: 0 }];
     const orig = s.items.filter(i => i && typeof i === 'object');
     s.items = orig.map(i => ({
-      id: String(i.id || uid()), name: String(i.name || 'Untitled'), group: i.group === 'wants' ? 'wants' : 'needs',
+      id: safeId(i.id) || uid(), name: String(i.name || 'Untitled'), group: i.group === 'wants' ? 'wants' : 'needs',
       planned: clampN(i.planned, 0, 1e10, 0), fixed: !!i.fixed,
       from: isMonth(i.from) ? i.from : s.created, until: isMonth(i.until) ? i.until : null,
       hist: (Array.isArray(i.hist) ? i.hist : []).filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, amount: clampN(h.amount, 0, 1e10, 0) })) }));
@@ -145,20 +147,20 @@
       i.once = cleanOnce(orig[idx] && orig[idx].once);
     });
     s.entries = s.entries.filter(e => e && isDay(e.date) && numOr(e.amount, 0) > 0).map(e => {
-      const o = { id: String(e.id || uid()), itemId: String(e.itemId || 'other'), amount: Math.min(e.amount, 1e10), note: String(e.note || ''), date: e.date, at: numOr(e.at, 0) };
+      const o = { id: safeId(e.id) || uid(), itemId: safeId(e.itemId) || 'other', amount: Math.min(e.amount, 1e10), note: String(e.note || ''), date: e.date, at: numOr(e.at, 0) };
       if (e.via === 'pay') o.via = 'pay';
       return o;
     });
     s.goals = (Array.isArray(s.goals) ? s.goals : []).filter(g => g && typeof g === 'object').map(g => {
       const k = KINDS[g.kind] ? g.kind : 'other', d = newGoal(k, '', 0, addMonths(thisMonth(), 12));
       return {
-        id: String(g.id || uid()), name: String(g.name || kindLabel(k)), kind: k,
+        id: safeId(g.id) || uid(), name: String(g.name || kindLabel(k)), kind: k,
         price: clampN(g.price, 0, 1e12, 0), by: isMonth(g.by) ? g.by : d.by,
         start: clampN(g.start, 0, 1e12, 0), monthly: clampN(g.monthly, 0, 1e10, 0),
         loan: !!g.loan, downPct: clampN(g.downPct, 0, 100, d.downPct), feesPct: clampN(g.feesPct, 0, 100, d.feesPct),
         feesLabel: String(g.feesLabel || d.feesLabel), rate: clampN(g.rate, 0, 50, d.rate), years: clampN(g.years, 0, 40, d.years),
         moves: (Array.isArray(g.moves) ? g.moves : []).filter(m => m && isMonth(m.month) && numOr(m.amount, -1) >= 0)
-          .map(m => ({ id: String(m.id || uid()), amount: Math.min(m.amount, 1e12), month: m.month > thisMonth() ? thisMonth() : m.month, date: isDay(m.date) ? m.date : m.month + '-01' })),
+          .map(m => ({ id: safeId(m.id) || uid(), amount: Math.min(m.amount, 1e12), month: m.month > thisMonth() ? thisMonth() : m.month, date: isDay(m.date) ? m.date : m.month + '-01' })),
       };
     });
     if (!Array.isArray(s.sources)) {
@@ -169,27 +171,27 @@
     s.sources = s.sources.filter(x => x && typeof x === 'object').map(x => {
       const kind = SRC[x.kind] ? x.kind : 'other', from = isMonth(x.from) ? x.from : s.created;
       const hist = (Array.isArray(x.hist) ? x.hist : []).filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, amount: clampN(h.amount, 0, 1e10, 0) })).sort((a, b) => a.from.localeCompare(b.from));
-      return { id: String(x.id || uid()), name: String(x.name || SRC[kind]), kind, from, until: isMonth(x.until) ? x.until : null, hist: hist.length ? hist : [{ from, amount: 0 }] };
+      return { id: safeId(x.id) || uid(), name: String(x.name || SRC[kind]), kind, from, until: isMonth(x.until) ? x.until : null, hist: hist.length ? hist : [{ from, amount: 0 }] };
     });
     s.invest = (Array.isArray(s.invest) ? s.invest : []).filter(v => v && typeof v === 'object').map(v => {
       const kind = INV[v.kind] ? v.kind : 'other', from = isMonth(v.from) ? v.from : s.created;
       const hist = (Array.isArray(v.hist) ? v.hist : []).filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, amount: clampN(h.amount, 0, 1e10, 0) })).sort((a, b) => a.from.localeCompare(b.from));
-      return { id: String(v.id || uid()), name: String(v.name || INV[kind].label), kind, rate: clampN(v.rate, 0, 50, INV[kind].rate),
+      return { id: safeId(v.id) || uid(), name: String(v.name || INV[kind].label), kind, rate: clampN(v.rate, 0, 50, INV[kind].rate),
         base: clampN(v.base, 0, 1e12, 0), baseAt: numOr(v.baseAt, 0), from, until: isMonth(v.until) ? v.until : null,
         hist: hist.length ? hist : [{ from, amount: clampN(v.monthly, 0, 1e10, 0) }],
-        goalId: typeof v.goalId === 'string' && v.goalId ? v.goalId : null, once: cleanOnce(v.once) };
+        goalId: safeId(v.goalId) || null, once: cleanOnce(v.once) };
     });
     s.contribs = (Array.isArray(s.contribs) ? s.contribs : []).filter(c => c && isDay(c.date) && numOr(c.amount, 0) > 0).map(c => {
-      const o = { id: String(c.id || uid()), invId: String(c.invId || ''), amount: Math.min(c.amount, 1e12), date: c.date, at: numOr(c.at, 0) };
+      const o = { id: safeId(c.id) || uid(), invId: safeId(c.invId), amount: Math.min(c.amount, 1e12), date: c.date, at: numOr(c.at, 0) };
       if (c.via === 'pay') o.via = 'pay';
       return o;
     });
     // Money lent: where it came from, and each repayment with where it went.
     s.loans = (Array.isArray(s.loans) ? s.loans : []).filter(l => l && isDay(l.date) && numOr(l.amount, 0) > 0).map(l => ({
-      id: String(l.id || uid()), name: String(l.name || 'Someone').slice(0, 40), amount: Math.min(l.amount, 1e12), date: l.date,
-      from: typeof l.from === 'string' && l.from ? l.from : 'cash', note: String(l.note || '').slice(0, 80), at: numOr(l.at, 0),
+      id: safeId(l.id) || uid(), name: String(l.name || 'Someone').slice(0, 40), amount: Math.min(l.amount, 1e12), date: l.date,
+      from: safeId(l.from) || 'cash', note: String(l.note || '').slice(0, 80), at: numOr(l.at, 0),
       repays: (Array.isArray(l.repays) ? l.repays : []).filter(r => r && isDay(r.date) && numOr(r.amount, 0) > 0)
-        .map(r => ({ id: String(r.id || uid()), amount: Math.min(r.amount, 1e12), date: r.date, to: typeof r.to === 'string' && r.to ? r.to : 'cash', at: numOr(r.at, 0) })),
+        .map(r => ({ id: safeId(r.id) || uid(), amount: Math.min(r.amount, 1e12), date: r.date, to: safeId(r.to) || 'cash', at: numOr(r.at, 0) })),
     }));
     s.savedAt = numOr(s.savedAt, 0);
     s.version = 2;

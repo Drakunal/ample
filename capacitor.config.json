@@ -3,6 +3,6 @@
   "appName": "Ample",
   "webDir": "www",
   "android": {
-    "webContentsDebuggingEnabled": true
+    "webContentsDebuggingEnabled": false
   }
 }

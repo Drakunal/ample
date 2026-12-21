@@ -42,7 +42,7 @@ From the full test on 21 Dec 2026:
 
 ## Before the Play Store
 - [ ] Decide whether to move the package id from `com.drakunal.nest` to an Ample id. That can only happen before the first upload, and the app would install as a separate one.
-- [ ] Turn off `webContentsDebuggingEnabled` in `capacitor.config.json`.
+- [x] Turn off `webContentsDebuggingEnabled` in `capacitor.config.json`.
 - [ ] Build an AAB instead of an APK.
 - [ ] Write a privacy policy and the store listing ("Ample: Expense & Goal Tracker").
 - [ ] Run a closed test (12 testers for 14 days).
