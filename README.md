@@ -47,6 +47,8 @@ Ample needs Android 10 or newer.
 
 Updates install over the old version and keep your data.
 
+To hear about new versions, add `https://github.com/Drakunal/ample` to [Obtainium](https://github.com/ImranR98/Obtainium), a free app that installs and updates apps straight from GitHub.
+
 ## Privacy and backups
 
 Everything is stored on your phone, and Ample itself uploads nothing. If you have Google's phone backup turned on, Android may include Ample's data in it, as it does for other apps. It backs itself up about twice a day to `Documents/Ample`, keeping the latest 30 backups plus the first of each month. You can restore any of them from **Plan > Backup**.
@@ -70,6 +72,10 @@ npx cap sync android   # copy the web app into the Android project
 Every push to `main` builds a signed APK with GitHub Actions and publishes it as a release. A fork needs its own signing key in the `NEST_KEYSTORE_B64` and `NEST_KEYSTORE_PASSWORD` repository secrets.
 
 Ample was first called Nest, so the package id is still `com.drakunal.nest`. Planned work is in [BACKLOG.md](BACKLOG.md).
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), or [open an issue](../../issues/new/choose).
 
 ## License
 

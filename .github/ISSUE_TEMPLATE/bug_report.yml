@@ -1,0 +1,33 @@
+name: Report a bug
+description: Something is broken or shows the wrong number
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Please hide real amounts and names, and don't attach a backup file.
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Ample version
+      description: On your phone, open Settings > Apps > Ample and scroll to the bottom.
+      placeholder: 1.0.49
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      placeholder: Galaxy S24, Android 16
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else

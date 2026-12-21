@@ -18,24 +18,28 @@ android {
         }
     }
     // One fixed key for every build, so updates install over the old app and keep its data.
+    // The key is private: without it, debug builds use Android's debug key and release builds stay unsigned.
     def signingProps = new Properties()
     def signingFile = rootProject.file('keystore/signing.properties')
-    if (signingFile.exists()) signingFile.withInputStream { signingProps.load(it) }
+    def hasKey = signingFile.exists()
+    if (hasKey) signingFile.withInputStream { signingProps.load(it) }
     signingConfigs {
-        nest {
-            storeFile file(signingProps['storeFile'])
-            storePassword signingProps['storePassword']
-            keyAlias signingProps['keyAlias']
-            keyPassword signingProps['keyPassword']
-            storeType "pkcs12"
+        if (hasKey) {
+            nest {
+                storeFile file(signingProps['storeFile'])
+                storePassword signingProps['storePassword']
+                keyAlias signingProps['keyAlias']
+                keyPassword signingProps['keyPassword']
+                storeType "pkcs12"
+            }
         }
     }
     buildTypes {
         debug {
-            signingConfig signingConfigs.nest
+            if (hasKey) signingConfig signingConfigs.nest
         }
         release {
-            signingConfig signingConfigs.nest
+            if (hasKey) signingConfig signingConfigs.nest
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
