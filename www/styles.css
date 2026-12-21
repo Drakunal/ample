@@ -1151,3 +1151,10 @@ div.callout.slim.ahead { cursor: default; }
 .wrow .k { display: flex; min-width: 0; }
 .wrow .wname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wrow-meta { margin: 3px 0 0 17px; font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+
+/* Fixed costs: change or skip for one month */
+.due .pen { width: 11px; height: 11px; margin-left: 5px; opacity: .7; vertical-align: -1px; }
+.bill:has(.once-bar) { flex-wrap: wrap; }
+.once-bar { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
+.once-bar .link { min-height: 44px; padding: 0 4px; font-size: 14px; }
+.bill.skipped .name b { color: var(--muted); font-weight: 520; }

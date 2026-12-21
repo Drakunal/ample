@@ -138,6 +138,9 @@
       const raw = (orig[idx] && Array.isArray(orig[idx].fhist)) ? orig[idx].fhist : [];
       i.fhist = raw.filter(h => h && isMonth(h.from)).map(h => ({ from: h.from, fixed: !!h.fixed })).sort((a, b) => a.from.localeCompare(b.from));
       if (!i.fhist.length) i.fhist = [{ from: i.from, fixed: i.fixed }];
+      // One-month changes to a fixed cost: { month: amount }, where 0 means skipped.
+      const once = orig[idx] && orig[idx].once && typeof orig[idx].once === 'object' ? orig[idx].once : {};
+      i.once = Object.fromEntries(Object.entries(once).filter(([k, a]) => isMonth(k) && numOr(a, -1) >= 0).map(([k, a]) => [k, Math.min(a, 1e10)]));
     });
     s.entries = s.entries.filter(e => e && isDay(e.date) && numOr(e.amount, 0) > 0).map(e => {
       const o = { id: String(e.id || uid()), itemId: String(e.itemId || 'other'), amount: Math.min(e.amount, 1e10), note: String(e.note || ''), date: e.date, at: numOr(e.at, 0) };
@@ -279,6 +282,13 @@
     return amt;
   };
   const itemsFor = k => S.items.filter(it => activeIn(it, k)).map(it => Object.assign({}, it, { planned: plannedFor(it, k), fixed: fixedFor(it, k) }));
+  // A fixed cost can be changed or skipped for one month. The plan itself, and every other month, stay as they were.
+  // Spending on a skipped cost brings it back.
+  const onceFor = (it, k, spent = 0) => { const a = (it.once || {})[k]; return a == null || (a === 0 && spent > 0) ? null : a; };
+  function setOnce(it, k, amount) {
+    it.once = Object.assign({}, it.once);
+    if (amount == null || amount === plannedFor(it, k)) delete it.once[k]; else it.once[k] = amount;
+  }
   function setPlanned(it, amount) {
     const m = thisMonth();
     it.hist = (it.hist || []).filter(h => h.from < m);
@@ -295,23 +305,26 @@
     const es = S.entries.filter(e => e.date.slice(0, 7) === month);
     const by = {};
     let other = 0;
-    const items = itemsFor(month), active = new Set(items.map(i => i.id));
+    let items = itemsFor(month);
+    const active = new Set(items.map(i => i.id));
     for (const e of es) { if (active.has(e.itemId)) by[e.itemId] = (by[e.itemId] || 0) + e.amount; else other += e.amount; }
     const spent = sum(es, e => e.amount);
+    items = items.map(it => {
+      const a = it.fixed ? onceFor(it, month, by[it.id] || 0) : null;
+      return a == null ? it : Object.assign({}, it, { usual: it.planned, planned: a, skipped: a === 0 });
+    });
     let planned = 0, committed = other, left = 0, varLeft = 0, overBy = 0;
     const groups = { needs: 0, wants: 0 };
     const settled = new Set(es.filter(e => e.via === 'pay').map(e => e.itemId));
     for (const it of items) {
       const s = by[it.id] || 0;
       if (it.fixed && settled.has(it.id)) { planned += it.planned; committed += s; groups[it.group] += s; continue; }
-      // A this-month amount typed on Home counts straight away, before Pay is tapped.
-      const ov = it.fixed ? dueOverride[`b:${it.id}:${month}`] : null;
-      const pl = ov != null ? s + ov : it.planned;
+      const pl = it.planned;
       planned += it.planned;
       committed += Math.max(s, pl);
       left += Math.max(pl - s, 0);
       if (!it.fixed) varLeft += Math.max(pl - s, 0);
-      overBy += ov != null ? 0 : Math.max(s - it.planned, 0);
+      overBy += Math.max(s - it.planned, 0);
       groups[it.group] += s;
     }
     overBy += other;
@@ -420,7 +433,7 @@
     return { st, investing, lent, back, left: st.income + back - st.committed - investing - lent };
   }
   function setInvMonthly(v, amount) { const m = thisMonth(); v.hist = v.hist.filter(h => h.from < m); v.hist.push({ from: m, amount }); }
-  const dueOverride = {};   // amounts changed for this month only, before tapping Pay or Invested
+  const dueOverride = {};   // investment amounts changed for this month only, before tapping Invest
 
   /* ================= counters ================= */
   const shown = {};
@@ -466,6 +479,7 @@
       <button data-act="prev" aria-label="Previous month" ${viewMonth <= firstMonth() ? 'disabled' : ''}>${chev('M10 3.5L5.5 8l4.5 4.5')}</button>
       <button data-act="next" aria-label="Next month" ${viewMonth >= maxView() ? 'disabled' : ''}>${chev('M6 3.5L10.5 8 6 12.5')}</button>
     </div>`;
+  const pencil = '<svg class="pen" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M7.6 2.2l2.2 2.2M2 10l.5-2.3 5.6-5.6a1 1 0 0 1 1.4 0l.4.4a1 1 0 0 1 0 1.4L4.3 9.5 2 10z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>';
   let justPaid = null;
   let heroTip = false;   // the explanation under Home's big number, shown on tap
   let justAdded = null;   // { id, itemId } of the spend just logged, for a brief highlight
@@ -541,14 +555,19 @@
     }
 
     // Bills
-    const bills = st.items.filter(x => x.fixed && (x.planned > 0 || (st.by[x.id] || 0) > 0));
+    const allBills = st.items.filter(x => x.fixed && (x.planned > 0 || x.skipped || (st.by[x.id] || 0) > 0));
+    const bills = allBills.filter(x => !x.skipped);
     const isPaid = b => st.settled.has(b.id) || (st.by[b.id] || 0) >= b.planned;
     const paidCount = bills.filter(isPaid).length;
     const due = sum(bills.filter(b => !isPaid(b)), b => Math.max(b.planned - (st.by[b.id] || 0), 0));
-    const billRows = bills.map(b => {
+    const billRows = [...bills, ...allBills.filter(x => x.skipped)].map(b => {
+      if (b.skipped) return `<div class="bill skipped">
+        <div class="name"><b>${esc(b.name)}</b><small>Skipped in ${mName(viewMonth)}</small></div>
+        <button class="pay" data-act="unskip" data-item="${b.id}" aria-label="Bring back ${esc(b.name)} for ${mName(viewMonth)}">Bring back</button>
+      </div>`;
       const s = st.by[b.id] || 0, paid = isPaid(b), part = s > 0 && !paid, extra = s - b.planned;
-      const key = `b:${b.id}:${viewMonth}`, dueNow = dueOverride[key] != null ? dueOverride[key] : Math.max(b.planned - s, 0);
-      const dueBtn = `<button class="due" data-act="edit-due" data-key="${key}" data-amt="${dueNow}" aria-label="Change this month's amount for ${esc(b.name)}, now ${inr(dueNow)}">${inrX(dueNow)}</button>${dueOverride[key] != null ? ' <span class="muted">this month</span>' : ''}`;
+      const key = `b:${b.id}:${viewMonth}`, dueNow = Math.max(b.planned - s, 0);
+      const dueBtn = `<button class="due" data-act="edit-due" data-key="${key}" data-amt="${dueNow}" aria-label="Change or skip ${esc(b.name)} for ${mName(viewMonth)}, now ${inr(dueNow)}">${inrX(dueNow)}${pencil}</button>${b.usual != null ? ` <span class="muted">${mName(viewMonth).slice(0, 3)} only, usually ${inr(b.usual)}</span>` : ''}`;
       const sub = paid ? (extra > 0 && !st.settled.has(b.id) ? `${inrX(s)} paid, <span class="over-t">${inrX(extra)} over</span>` : `${inrX(s)} paid`) : part ? `${inrX(s)} paid, ${dueBtn} due` : dueBtn;
       return `<div class="bill ${paid ? 'paid' : ''}">
         <div class="name"><b>${esc(b.name)}</b><small>${sub}</small></div>
@@ -626,7 +645,7 @@
       <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1><p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : ahead ? 'Next month, for bills paid early' : 'Past month, still editable'}</p></div>${stepper()}</header>
       ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your income and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
-      ${sec('Fixed costs', bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
+      ${sec('Fixed costs', !bills.length && allBills.length ? 'all skipped' : bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
       ${sec('Investments', invShown.length ? `${invDone} of ${invShown.length} done${invDue ? `, ${inr(invDue)} to go` : ''}` : '', invRows)}
       ${sec('Variable costs', `${inr(leftOf(variable))} ${st.closed ? 'under' : 'left'}`, catRows(variable))}
       ${other}${fundBit}`;
@@ -1535,7 +1554,14 @@
     const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date > maxDayISO() ? maxDayISO() : sh.date;
     const existing = sh.editing && S.entries.find(x => x.id === sh.editing);
     const before = JSON.stringify(S), monthBefore = viewMonth;
-    if (existing) { Object.assign(existing, { itemId, amount, note, date }); delete existing.via; }
+    // Rent paid with one tap, then added again with its real date: the same payment, so it moves to that date.
+    const tapped = !existing && fixedFor(itemOf(itemId) || {}, date.slice(0, 7))
+      && S.entries.find(x => x.via === 'pay' && x.itemId === itemId && x.amount === amount && x.date !== date && x.date.slice(0, 7) === date.slice(0, 7));
+    if (existing) {
+      // Correcting only the date or note keeps a bill marked as paid.
+      if (existing.itemId !== itemId || existing.amount !== amount) delete existing.via;
+      Object.assign(existing, { itemId, amount, note, date });
+    } else if (tapped) { tapped.date = date; if (note) tapped.note = note; }
     else { const nid = uid(); S.entries.push({ id: nid, itemId, amount, note, date, at: Date.now() }); justAdded = { id: nid, itemId }; setTimeout(() => { justAdded = null; }, 2600); }
     save();
     haptic('MEDIUM');
@@ -1546,7 +1572,7 @@
     render();
     const lineNow = itemsFor(date.slice(0, 7)).find(x => x.id === itemId);
     const leftNow = lineNow && lineNow.planned > 0 && !lineNow.fixed ? lineNow.planned - (stats(date.slice(0, 7)).by[itemId] || 0) : null;
-    toast(existing ? 'Spend updated' : `${inrX(amount)} added to ${itemName(itemId)}${leftNow === null ? '' : leftNow >= 0 ? `. ${inr(leftNow)} left` : `. ${inr(-leftNow)} over`}`, true, () => { S = JSON.parse(before); viewMonth = monthBefore; save({ force: true }); render(); });
+    toast(existing ? 'Spend updated' : tapped ? `${itemName(itemId)} was already paid. Moved to ${shortDate(date)}` : `${inrX(amount)} added to ${itemName(itemId)}${leftNow === null ? '' : leftNow >= 0 ? `. ${inr(leftNow)} left` : `. ${inr(-leftNow)} over`}`, true, () => { S = JSON.parse(before); viewMonth = monthBefore; save({ force: true }); render(); });
   });
 
   // Swipe the sheet down to close it
@@ -1710,9 +1736,8 @@
     'pick-date': t => { sh.date = chipDay(t.dataset.d); haptic(); renderDate(); },
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
-      const key = `b:${it.id}:${viewMonth}`;
-      const amount = dueOverride[key] != null ? dueOverride[key] : Math.max(plannedFor(it, viewMonth) - (stats(viewMonth).by[it.id] || 0), 0); if (!amount) return;
-      delete dueOverride[key];
+      const st = stats(viewMonth), line = st.items.find(x => x.id === it.id);
+      const amount = Math.max((line ? line.planned : plannedFor(it, viewMonth)) - (st.by[it.id] || 0), 0); if (!amount) return;
       const date = defaultDate();
       haptic('MEDIUM'); justPaid = it.id;
       withUndo(`${it.name} paid, ${inr(amount)}`, () => S.entries.push({ id: uid(), itemId: it.id, amount, note: '', date, at: Date.now(), via: 'pay' }));
@@ -1748,7 +1773,26 @@
       inp.type = 'text'; inp.inputMode = 'decimal'; inp.className = 'due-input num';
       inp.value = String(+t.dataset.amt || ''); inp.dataset.due = t.dataset.key; inp.dataset.orig = t.dataset.amt;
       inp.setAttribute('aria-label', 'Amount for this month only');
-      t.replaceWith(inp); inp.focus(); inp.select();
+      const [kind, id, month] = t.dataset.key.split(':'), row = t.closest('.bill');
+      t.replaceWith(inp);
+      if (kind === 'b' && row && month >= thisMonth()) {
+        const it = itemOf(id), bar = document.createElement('div');
+        bar.className = 'once-bar';
+        bar.innerHTML = `<span>For ${mName(month)} only</span><button type="button" class="link" data-act="skip-bill" data-item="${id}" aria-label="Skip ${esc(it ? it.name : '')} in ${mName(month)}">Skip ${mName(month)}</button>`;
+        row.appendChild(bar);
+      }
+      inp.focus(); inp.select();
+    },
+    'skip-bill': t => {
+      const it = itemOf(t.dataset.item); if (!it) return;
+      const inp = document.querySelector('.due-input'); if (inp) inp.dataset.due = '';   // the half-typed amount no longer applies
+      haptic();
+      // Part-paid costs keep what was paid and drop the rest.
+      withUndo(`${it.name} skipped in ${mName(viewMonth)}`, () => setOnce(it, viewMonth, stats(viewMonth).by[it.id] || 0));
+    },
+    unskip: t => {
+      const it = itemOf(t.dataset.item); if (!it) return;
+      haptic(); withUndo(`${it.name} is back in ${mName(viewMonth)}`, () => setOnce(it, viewMonth, null));
     },
     'add-src': () => {
       const kind = S.sources.some(x => x.kind === 'salary' && srcActive(x, thisMonth())) ? 'freelance' : 'salary', m = thisMonth();
@@ -1899,7 +1943,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['open-loan', 'ins-tab', 'hero-tip', 'pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['skip-bill', 'open-loan', 'ins-tab', 'hero-tip', 'pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
@@ -2064,10 +2108,15 @@
     // A this-month amount typed on Home: keep it for this month only. The short delay lets a tap on Pay land first.
     if (el.classList && el.classList.contains('due-input')) {
       const n = toNum(el.value), k = el.dataset.due;
-      if (el.value.trim() !== '' && n >= 0 && String(n) !== String(+el.dataset.orig)) dueOverride[k] = n;
+      if (k && el.value.trim() !== '' && n >= 0 && String(n) !== String(+el.dataset.orig)) {
+        const [kind, id, month] = k.split(':'), it = kind === 'b' && itemOf(id);
+        // A fixed cost's amount is saved for its month: what was already paid plus what is now due.
+        if (it) { setOnce(it, month, (stats(month).by[id] || 0) + n); save(); } else dueOverride[k] = n;
+      }
       setTimeout(() => { if (view === 'home') { render(); lockUntil = 0; } }, 180);   // a quick tap on Pay or Invest must still count
     }
   });
+  document.addEventListener('mousedown', e => { if (e.target.closest && e.target.closest('[data-act="skip-bill"]')) e.preventDefault(); });
   document.addEventListener('keydown', e => { const el = e.target; if (el.classList && el.classList.contains('due-input') && (e.key === 'Enter' || e.key === 'Escape')) { if (e.key === 'Escape') el.value = el.dataset.orig; el.blur(); } });
   let lastFlush = 0;
   document.addEventListener('visibilitychange', () => {
