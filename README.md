@@ -13,6 +13,8 @@
   <a href="../../releases/latest"><b>Download the latest APK</b></a>
 </p>
 
+https://github.com/user-attachments/assets/1e38403f-614e-4f52-a40e-9d85005c1419
+
 <p align="center">
   <img src="docs/images/screens/home.png" width="31%" alt="Home, showing what is left at month end, a bar of where the money goes, and fixed costs">
   <img src="docs/images/screens/add-spend.png" width="31%" alt="Add spend, with a keypad, categories and a date">
@@ -23,7 +25,7 @@
   <img src="docs/images/screens/wealth.png" width="31%" alt="Wealth, showing investments and how long the emergency fund lasts">
   <img src="docs/images/screens/goal.png" width="31%" alt="A goal, with progress, the expected date and the monthly amount needed">
 </p>
-<p align="center"><sub>Screenshots use sample data.</sub></p>
+<p align="center"><sub>The video and screenshots use sample data.</sub></p>
 
 ## Features
 
