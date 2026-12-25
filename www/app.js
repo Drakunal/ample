@@ -346,13 +346,14 @@
   // Investments saving for a goal feed it directly, so the same money is never entered twice.
   const linkedTo = g => S.invest.filter(v => v.goalId === g.id);
   const fundOf = g => g.start + sum(g.moves, m => m.amount) + sum(linkedTo(g), v => invValue(v));
+  const goalReached = g => r2(cashNeed(g) - fundOf(g)) <= 0;
   // How much goes into each goal per month. Set amounts first, then each goal's own track record,
   // then whatever the plan leaves is shared among the rest, so nothing is counted twice.
   function goalRates() {
     const res = {}, auto = [];
     let pool = planSavings();
     for (const g of S.goals) {
-      if (fundOf(g) >= cashNeed(g)) { res[g.id] = { rate: 0, basis: '' }; continue; }   // reached goals take nothing
+      if (goalReached(g)) { res[g.id] = { rate: 0, basis: '' }; continue; }   // reached goals take nothing
       const linkedMonthly = sum(linkedTo(g), v => invMonthly(v, thisMonth()));
       if (g.monthly > 0 || linkedMonthly > 0) {
         const parts = [g.monthly > 0 ? `the ${inr(g.monthly)} a month you set` : '', linkedMonthly > 0 ? `${inr(linkedMonthly)} a month from linked investments` : ''].filter(Boolean);
@@ -381,12 +382,20 @@
     const movedTotal = sum(g.moves, m => m.amount);
     const links = linkedTo(g), linkedValue = sum(links, v => invValue(v));
     const fund = g.start + movedTotal + linkedValue;
-    const remaining = Math.max(need - fund, 0);
+    const remaining = Math.max(r2(need - fund), 0);
     const R = goalRates()[g.id] || { rate: 0, plain: 0, linked: 0, basis: '' };
     const { rate, basis } = R;
-    // This month is month one. Whatever already went in this month counts toward this month's amount.
-    const inThisMonth = sum(g.moves.filter(m => m.month === thisMonth()), m => m.amount)
-      + sum(links, v => invIn(v.id, thisMonth()));
+    const now = thisMonth(), next = addMonths(now, 1);
+    const inPlain = sum(g.moves.filter(m => m.month === now), m => m.amount);
+    // The balance includes payments through next month. Each covers only its own fund and month.
+    let dueNow = 0, dueNext = 0, paidWithinTarget = inPlain;
+    for (const v of links) {
+      const monthly = invMonthly(v, now);
+      const paidNow = invIn(v.id, now), paidNext = invIn(v.id, next);
+      dueNow += Math.max(monthly - paidNow, 0);
+      dueNext += Math.max(monthly - paidNext, 0);
+      paidWithinTarget += paidNow + (next <= g.by ? paidNext : 0);
+    }
     let monthsToGo;
     if (remaining === 0) monthsToGo = 0;
     else if (!(rate > 0) && !(linkedValue > 0 && links.some(v => v.rate > 0))) monthsToGo = Infinity;
@@ -394,21 +403,20 @@
       // Month by month: linked investments grow at their expected return, other money does not.
       const lr = linkedValue > 0 ? sum(links, v => invValue(v) * v.rate) / linkedValue : (links.length ? sum(links, v => v.rate) / links.length : 0);
       const mr = lr / 1200;
-      let inv = linkedValue, plainSum = g.start + movedTotal, m = 0;
-      const inLinked = sum(links, v => invIn(v.id, thisMonth())), inPlain = inThisMonth - inLinked;
-      while (inv + plainSum < need && m < 1200) {
-        m++;
-        inv = inv * (1 + mr) + (m === 1 ? Math.max(R.linked - inLinked, 0) : R.linked);
+      let inv = linkedValue, plainSum = g.start + movedTotal;
+      monthsToGo = Infinity;
+      for (let m = 1; m <= 1200; m++) {
+        inv = inv * (1 + mr) + (m === 1 ? dueNow : m === 2 ? dueNext : R.linked);
         plainSum += m === 1 ? Math.max(R.plain - inPlain, 0) : R.plain;
+        // Compare at paise precision without rounding away compounded returns.
+        if (r2(need - (inv + plainSum)) <= 0) { monthsToGo = m; break; }
       }
-      monthsToGo = inv + plainSum >= need ? Math.max(m, 1) : Infinity;
     }
-    if (monthsToGo > 1200) monthsToGo = Infinity;
-    const reach = remaining === 0 ? thisMonth() : Number.isFinite(monthsToGo) ? addMonths(thisMonth(), monthsToGo - 1) : null;
-    const monthsLeft = mIdx(g.by) - mIdx(thisMonth()) + 1;
+    const reach = remaining === 0 ? now : Number.isFinite(monthsToGo) ? addMonths(now, monthsToGo - 1) : null;
+    const monthsLeft = mIdx(g.by) - mIdx(now) + 1;
     const passed = monthsLeft <= 0;
-    // Spread what is left plus whatever already went in this month across the months left, this one included.
-    const needPerMonth = passed ? remaining : Math.ceil((remaining + inThisMonth) / Math.max(monthsLeft, 1));
+    // Include deposits for the months being averaged so paying early doesn't lower the target.
+    const needPerMonth = passed || remaining === 0 ? remaining : Math.ceil(r2(remaining + paidWithinTarget) / monthsLeft);
     const slack = Number.isFinite(monthsToGo) ? monthsLeft - monthsToGo : -Infinity;
     const P = g.loan ? Math.max(g.price - down, 0) : 0, r = g.rate / 1200, n = Math.round(g.years * 12);
     const emi = g.loan && n > 0 ? (r > 0 ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n) : 0;
@@ -633,7 +641,7 @@
           <button class="primary" data-act="new-goal">Add a goal</button>
         </section>`;
       } else {
-        const open = S.goals.filter(x => fundOf(x) < cashNeed(x));
+        const open = S.goals.filter(x => !goalReached(x));
         const cand = open.length ? open : S.goals;
         if (!cand.some(x => x.id === moveGoal)) moveGoal = cand[0].id;
         const pick = cand.length > 1 ? `<div class="chips" style="margin-bottom:12px" role="radiogroup" aria-label="Goal">${cand.map(g => `<button class="chip" role="radio" aria-checked="${g.id === moveGoal}" data-act="pick-goal" data-gid="${g.id}">${esc(g.name)}</button>`).join('')}</div>` : '';
@@ -746,11 +754,11 @@
     if (m.passed) return [`The date you set, ${monthShort(g.by)}, has passed. Pick a new date under Customise.`, 'over-t'];
     if (!m.reach) return [m.rate > 0 ? 'At this pace it takes more than 100 years. Put in more each month or lower the target.' : 'Nothing is going into this goal each month yet.', 'over-t'];
     if (m.slack >= 0) return [m.slack === 0 ? `Right on time for ${monthShort(g.by)}.` : `${dur(m.slack)} ahead of ${monthShort(g.by)}.`, 'good-t'];
-    return [`${dur(-m.slack)} behind ${monthShort(g.by)}. Save ${inr(m.needPerMonth)} a month to catch up.`, 'over-t'];
+    return [`${dur(-m.slack)} behind ${monthShort(g.by)}. ${inrX(m.remaining)} left to save.`, 'over-t'];
   }
 
   function goalAllocation() {
-    const allocated = sum(S.goals.filter(x => x.monthly > 0 && fundOf(x) < cashNeed(x)), x => x.monthly);
+    const allocated = sum(S.goals.filter(x => x.monthly > 0 && !goalReached(x)), x => x.monthly);
     const avail = Math.max(planSavings(), 0);
     return { allocated, avail, excess: Math.max(allocated - avail, 0) };
   }
@@ -764,7 +772,7 @@
     const emiShare = pct(m.emi, incomeFor(thisMonth()));
     const facts = [
       ['You get there', m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'Never', m.reach && m.remaining ? `at ${m.basis}` : ''],
-      [`To hit ${monthShort(g.by)}`, inr(m.needPerMonth), 'a month from now on'],
+      [`To hit ${monthShort(g.by)}`, inr(m.needPerMonth), m.remaining === 0 ? '' : 'a month on average'],
     ];
     const av = goalAverage(g);
     if (g.loan) {
@@ -860,7 +868,7 @@
   function goalMini(g) {
     const m = goalMath(g);
     if (m.remaining === 0) return 'Fully saved';
-    return `${m.reach ? `Reach ${monthShort(m.reach)}` : 'No finish date yet'}. Needs ${inr(m.needPerMonth)} a month for ${monthShort(g.by)}.`;
+    return `${m.reach ? `Reach ${monthShort(m.reach)}` : 'No finish date yet'}. ${inr(m.needPerMonth)} a month on average for ${monthShort(g.by)}.`;
   }
   function viewGoal(g) {
     const f = (key, label, type, attrs = '', hint = '') => `<label class="field"><span>${label}</span><input type="${type}" data-g="${key}" data-gid="${g.id}" value="${esc(g[key])}" ${attrs}>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;

@@ -4,6 +4,7 @@
   "private": true,
   "description": "Ample: expense and goal tracker",
   "scripts": {
+    "test": "node --test tests/*.test.js",
     "serve": "python3 -m http.server 5191 -d www",
     "sync": "cap sync android"
   },
