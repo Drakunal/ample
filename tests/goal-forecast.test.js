@@ -1,43 +1,15 @@
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
 const test = require('node:test');
-const { Script } = require('node:vm');
+const { openApp } = require('./forecast-app');
 
-// Boot the same script the browser and Android use, with a fresh local backup for each case.
-const app = new Script(readFileSync(join(__dirname, '../www/app.js'), 'utf8'), { filename: 'app.js' });
-const noop = () => {};
 const fund = { id: 'a', name: 'Trip fund', goalId: 'trip', monthly: 1000, rate: 0 };
 const december = { id: 'dec', invId: 'a', date: '2026-12-15', amount: 1000, via: 'pay', at: 1 };
 const january = { id: 'jan', invId: 'a', date: '2027-01-01', amount: 1000, via: 'pay', at: 2 };
 
 function goalPage(contribs, goal = {}, invest = [fund]) {
-  const backup = JSON.stringify({
-    version: 2, created: '2026-12', items: [], entries: [], invest, contribs,
-    goals: [{ id: 'trip', name: 'Trip', kind: 'trip', price: 3000, by: '2027-01', ...goal }]
+  const { main, tap } = openApp({
+    invest, contribs, goals: [{ id: 'trip', name: 'Trip', kind: 'trip', price: 3000, by: '2027-01', ...goal }]
   });
-  let now = new Date(2026, 11, 15, 12).getTime();
-  class Clock extends Date {
-    constructor(...args) { super(...(args.length ? args : [now])); }
-    static now() { return now; }
-  }
-  let click;
-  const main = { style: { setProperty: noop }, classList: { add: noop, remove: noop }, querySelectorAll: () => [] };
-  const document = {
-    body: { dataset: {} },
-    querySelector: s => s === '#main' ? main : s === '#side' ? null : { addEventListener: noop },
-    querySelectorAll: () => [],
-    addEventListener(type, handler) { if (type === 'click') click = handler; }
-  };
-  app.runInNewContext({
-    Date: Clock, document, window: { addEventListener: noop, scrollTo: noop }, history: {}, location: {},
-    localStorage: { getItem: key => key === 'nest.v1' ? backup : null, setItem: noop },
-    matchMedia: () => ({ matches: true }), setInterval: noop, setTimeout: noop, console
-  });
-  function tap(dataset) {
-    now += 1000; // Let the post-render tap guard expire.
-    click({ target: { closest: () => ({ dataset }) }, preventDefault: noop });
-  }
   tap({ act: 'nav', view: 'goals' });
   tap({ act: 'open-goal', gid: 'trip' });
   return main.innerHTML;
@@ -66,6 +38,9 @@ test('an overpayment cannot cover another linked investment', () => {
   const paid = [december, { ...december, id: 'dec-b', invId: 'b' }, { ...january, amount: 1500 }];
   assert.match(forecast(paid, { price: 4500 }, funds), /^Reach Jan 2027/);
   assert.match(forecast(paid, { price: 4501 }, funds), /^Reach Feb 2027/);
+  // The full deposit counts toward the average only when January is in the target window.
+  assert.match(forecast(paid, { price: 6000 }, funds), /₹3,000 a month on average/);
+  assert.match(forecast(paid, { price: 6000, by: '2026-12' }, funds), /₹4,500 a month on average/);
 });
 
 test('a January payment already in the balance leaves December due', () => {

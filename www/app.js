@@ -387,15 +387,10 @@
     const { rate, basis } = R;
     const now = thisMonth(), next = addMonths(now, 1);
     const inPlain = sum(g.moves.filter(m => m.month === now), m => m.amount);
-    // The balance includes payments through next month. Each covers only its own fund and month.
-    let dueNow = 0, dueNext = 0, paidWithinTarget = inPlain;
-    for (const v of links) {
-      const monthly = invMonthly(v, now);
-      const paidNow = invIn(v.id, now), paidNext = invIn(v.id, next);
-      dueNow += Math.max(monthly - paidNow, 0);
-      dueNext += Math.max(monthly - paidNext, 0);
-      paidWithinTarget += paidNow + (next <= g.by ? paidNext : 0);
-    }
+    const schedule = links.map(v => ({ id: v.id, monthly: invMonthly(v, now) }));
+    const current = forecastMonth(schedule, S.contribs, now);
+    const upcoming = forecastMonth(schedule, S.contribs, next);
+    const paidWithinTarget = inPlain + current.paid + (next <= g.by ? upcoming.paid : 0);
     let monthsToGo;
     if (remaining === 0) monthsToGo = 0;
     else if (!(rate > 0) && !(linkedValue > 0 && links.some(v => v.rate > 0))) monthsToGo = Infinity;
@@ -406,7 +401,7 @@
       let inv = linkedValue, plainSum = g.start + movedTotal;
       monthsToGo = Infinity;
       for (let m = 1; m <= 1200; m++) {
-        inv = inv * (1 + mr) + (m === 1 ? dueNow : m === 2 ? dueNext : R.linked);
+        inv = inv * (1 + mr) + (m === 1 ? current.due : m === 2 ? upcoming.due : R.linked);
         plainSum += m === 1 ? Math.max(R.plain - inPlain, 0) : R.plain;
         // Compare at paise precision without rounding away compounded returns.
         if (r2(need - (inv + plainSum)) <= 0) { monthsToGo = m; break; }
@@ -427,6 +422,23 @@
   const invMonthly = (v, k) => { let a = v.hist[0] ? v.hist[0].amount : 0; for (const r of v.hist) if (r.from <= k) a = r.amount; return a; };
   const invFor = k => S.invest.filter(v => invActive(v, k)).map(v => Object.assign({}, v, { monthly: invMonthly(v, k) }));
   const invIn = (id, k) => r2(sum(S.contribs.filter(c => c.invId === id && c.date.slice(0, 7) === k), c => c.amount));
+  // Holdings already include early payments. Each payment covers only its own fund and month.
+  function forecastMonth(schedule, contributions, month) {
+    if (!schedule.length) return { paid: 0, due: 0 };
+    const byFund = new Map(schedule.map(v => [v.id, 0]));
+    for (const c of contributions) {
+      if (c.date.slice(0, 7) === month && byFund.has(c.invId)) {
+        byFund.set(c.invId, byFund.get(c.invId) + c.amount);
+      }
+    }
+    let paid = 0, due = 0;
+    for (const v of schedule) {
+      const received = r2(byFund.get(v.id));
+      paid += received;
+      due += Math.max(v.monthly - received, 0);
+    }
+    return { paid, due };
+  }
   // What an investment holds now: the last value the user gave, plus what went in after that.
   const invValue = v => v.base + sum(S.contribs.filter(c => c.invId === v.id && (c.at || 0) > v.baseAt), c => c.amount)
     + sum(S.loans.flatMap(l => l.repays).filter(r => r.to === v.id && (r.at || 0) > v.baseAt), r => r.amount)
@@ -1059,17 +1071,24 @@
   function wealthTotals() {
     const list = S.invest.map(v => ({ v, value: invValue(v) }));
     const total = sum(list, x => x.value);
-    const monthly = investPlanned(thisMonth());
+    const now = thisMonth(), schedule = invFor(now);
+    const monthly = sum(schedule, v => v.monthly);
+    const dueNext = forecastMonth(schedule, S.contribs, addMonths(now, 1)).due;
     const w = list.length ? (total > 0 ? sum(list, x => x.value * x.v.rate) / total : sum(S.invest, v => v.rate) / S.invest.length) : 10;
-    return { list, total, monthly, avgRate: Math.round(w * 2) / 2 };
+    const rate = projRate == null ? Math.round(w * 2) / 2 : projRate;
+    return { list, total, monthly, dueNext, rate };
   }
-  function projHtml(bodyOnly) {
-    const t = wealthTotals();
-    const rate = projRate == null ? t.avgRate : projRate, n = projYears * 12, r = rate / 1200;
+  function projHtml(t, bodyOnly) {
+    const rate = t.rate, n = projYears * 12, r = rate / 1200;
     let val = t.total, put = t.total;
     const pts = [{ m: 0, val, put }];
-    const early = sum(S.contribs.filter(c => c.date.slice(0, 7) === nextMonth()), c => c.amount);
-    for (let m = 1; m <= n; m++) { const add = m === 1 ? Math.max(t.monthly - early, 0) : t.monthly; val = val * (1 + r) + add; put += add; if (m % Math.max(1, Math.round(n / 60)) === 0 || m === n) pts.push({ m, val, put }); }
+    // Wealth starts next month. Later months resume the full recurring plan.
+    for (let m = 1; m <= n; m++) {
+      const add = m === 1 ? t.dueNext : t.monthly;
+      val = val * (1 + r) + add;
+      put += add;
+      if (m % Math.max(1, Math.round(n / 60)) === 0 || m === n) pts.push({ m, val, put });
+    }
     const W = 320, H = 168, pL = 46, pR = 12, pT = 14, pB = 26, maxV = Math.max(val, 1) * 1.06;
     const x = m => pL + (m / n) * (W - pL - pR), y = v => pT + (1 - v / maxV) * (H - pT - pB);
     const line = k => pts.map(p => `${x(p.m).toFixed(1)},${y(p[k]).toFixed(1)}`).join(' ');
@@ -1101,9 +1120,9 @@
   // Only the figures and chart redraw, so the slider keeps working while it is dragged.
   function refreshProj() {
     const b = $('#projBody'); if (!b) return;
-    b.innerHTML = projHtml(true);
-    const rate = projRate == null ? wealthTotals().avgRate : projRate;
-    const lab = $('#projRateVal'); if (lab) lab.textContent = `${rate}% a year`;
+    const t = wealthTotals();
+    b.innerHTML = projHtml(t, true);
+    const lab = $('#projRateVal'); if (lab) lab.textContent = `${t.rate}% a year`;
     document.querySelectorAll('[data-act="proj-years"]').forEach(c => c.setAttribute('aria-checked', String(+c.dataset.y === projYears)));
   }
   function wealthHtml(i) {
@@ -1140,7 +1159,7 @@
         <div class="meter ${months <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(months / 6 * 100, 100)}%"></i></div>
         <p class="d">${needs > 0 ? (months >= 6 ? `Covers your ${inr(needs)} of monthly needs for over 6 months. A comfortable cushion.` : `Covers ${months.toFixed(1)} months of your ${inr(needs)} monthly needs. About ${inr(Math.max(needs * 6 - ef, 0))} more reaches 6 months.`) : 'Add your needs in Plan to see how many months this covers.'}</p>
       </div>` : ''}
-      <div class="pane chart-card" id="projBox">${projHtml()}</div>
+      <div class="pane chart-card" id="projBox">${projHtml(t)}</div>
     </section>`;
   }
 
