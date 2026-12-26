@@ -265,21 +265,32 @@
   let moveGoal = null;
 
   /* ================= maths ================= */
+  // A recurring edit lasts until the next explicit change. Keep later rows even
+  // when their value matches today's, so an earlier edit cannot erase a reset.
+  function writeHistory(rows, month, field, value, activeFrom) {
+    const before = rows.filter(r => r.from < month);
+    // Readers use the first value for any active months before the first row.
+    if (!before.length && rows.length && activeFrom < month && rows[0][field] !== value) {
+      before.push({ ...rows[0], from: activeFrom });
+    }
+    return before.concat({ from: month, [field]: value }, rows.filter(r => r.from > month));
+  }
+
   const srcActive = (x, k) => x.from <= k && (!x.until || k <= x.until);
   const srcAmount = (x, k) => { let a = x.hist[0] ? x.hist[0].amount : 0; for (const r of x.hist) if (r.from <= k) a = r.amount; return a; };
   const sourcesFor = k => S.sources.filter(x => srcActive(x, k)).map(x => Object.assign({}, x, { amount: srcAmount(x, k) }));
   const incomeFor = k => sum(sourcesFor(k), x => x.amount);
-  function setSrcAmount(x, amount) { const m = thisMonth(); x.hist = x.hist.filter(h => h.from < m); x.hist.push({ from: m, amount }); }
+  function setSrcAmount(x, amount) { x.hist = writeHistory(x.hist, thisMonth(), 'amount', amount, x.from); }
   // Budget lines change from a month on: past months keep the amounts they had.
   // A line counts from its start month, or from its earliest spend if that came first.
   const startOf = it => { let f = it.from || '0000-00'; for (const e of S.entries) if (e.itemId === it.id && e.date.slice(0, 7) < f) f = e.date.slice(0, 7); return f; };
+  // Only a change at or before the first row needs to check for backdated spends.
+  const historyStart = (it, rows, month) => rows[0]?.from >= month ? startOf(it) : it.from;
   const activeIn = (it, k) => startOf(it) <= k && (!it.until || k <= it.until);
   const fixedFor = (it, k) => { const h = it.fhist && it.fhist.length ? it.fhist : [{ from: '0000-00', fixed: it.fixed }]; let f = h[0].fixed; for (const r of h) if (r.from <= k) f = r.fixed; return f; };
-  function setFixed(it, v) {
-    const m = thisMonth();
-    it.fhist = (it.fhist || [{ from: it.from || m, fixed: it.fixed }]).filter(h => h.from < m);
-    it.fhist.push({ from: m, fixed: v });
-    it.fixed = v;
+  function setFixed(it, fixed, month) {
+    it.fhist = writeHistory(it.fhist, month, 'fixed', fixed, historyStart(it, it.fhist, month));
+    it.fixed = fixed;
   }
   const plannedFor = (it, k) => {
     const h = it.hist && it.hist.length ? it.hist : [{ from: it.from || '0000-00', amount: it.planned }];
@@ -296,9 +307,8 @@
     if (amount == null) delete it.once[k]; else it.once[k] = r2(amount);
   }
   function setPlanned(it, amount) {
-    const m = thisMonth();
-    it.hist = (it.hist || []).filter(h => h.from < m);
-    it.hist.push({ from: m, amount });
+    const month = thisMonth();
+    it.hist = writeHistory(it.hist, month, 'amount', amount, historyStart(it, it.hist, month));
     it.planned = amount;
   }
   const plannedTotal = () => sum(itemsFor(thisMonth()), i => i.planned);
@@ -459,7 +469,7 @@
     const back = sum(S.loans.flatMap(l => l.repays).filter(r => r.to === 'cash' && r.date.slice(0, 7) === k), r => r.amount);
     return { st, investing, lent, back, left: st.income + back - st.committed - investing - lent };
   }
-  function setInvMonthly(v, amount) { const m = thisMonth(); v.hist = v.hist.filter(h => h.from < m); v.hist.push({ from: m, amount }); }
+  function setInvMonthly(v, amount) { v.hist = writeHistory(v.hist, thisMonth(), 'amount', amount, v.from); }
 
   /* ================= counters ================= */
   const shown = {};
@@ -1494,7 +1504,7 @@
   function chipOrder() {
     const since = daysAgoISO(90), uses = {};
     S.entries.forEach(e => { if (e.date >= since) uses[e.itemId] = (uses[e.itemId] || 0) + 1; });
-    return S.items.filter(it => activeIn(it, thisMonth())).map((it, idx) => ({ it, idx })).sort((a, b) =>
+    return itemsFor(thisMonth()).map((it, idx) => ({ it, idx })).sort((a, b) =>
       (a.it.fixed - b.it.fixed) || ((uses[b.it.id] || 0) - (uses[a.it.id] || 0)) || (a.idx - b.idx)).map(x => x.it);
   }
   function renderChips() {
@@ -1928,7 +1938,12 @@
     },
     'toggle-m': t => { const w = t.closest('.mwrap'); const o = w.classList.toggle('open'); t.setAttribute('aria-expanded', o); },
     'set-group': t => { const it = itemOf(t.dataset.item); if (!it || it.group === t.dataset.g) return; it.group = t.dataset.g; save(); haptic(); render(); },
-    'set-fixed': t => { const it = itemOf(t.dataset.item); const v = t.dataset.v === '1'; if (!it || it.fixed === v) return; haptic(); withUndo(`${it.name} is now a ${v ? 'fixed' : 'variable'} cost from ${mName(thisMonth())} on`, () => setFixed(it, v)); },
+    'set-fixed': t => {
+      const it = itemOf(t.dataset.item), fixed = t.dataset.v === '1', month = thisMonth();
+      if (!it || fixedFor(it, month) === fixed) return;
+      haptic();
+      withUndo(`${it.name} is now a ${fixed ? 'fixed' : 'variable'} cost from ${mName(month)} on`, () => setFixed(it, fixed, month));
+    },
     'add-item': t => {
       const fx = t.dataset.fixed === '1';
       const it = { id: uid(), name: 'New line', group: 'needs', planned: 0, fixed: fx, from: thisMonth(), until: null, hist: [{ from: thisMonth(), amount: 0 }], fhist: [{ from: thisMonth(), fixed: fx }] };
@@ -2146,7 +2161,7 @@
     if (el.classList && el.classList.contains('iamt')) {
       if (el.dataset.src) { const x = S.sources.find(y => y.id === el.dataset.src); el.value = inr(x ? srcAmount(x, thisMonth()) : toNum(el.value)); }
       else if (el.dataset.inv) { const v = S.invest.find(x => x.id === el.dataset.inv); el.value = inr(!v ? toNum(el.value) : el.dataset.k === 'value' ? invValue(v) : invMonthly(v, thisMonth())); }
-      else { const it = itemOf(el.dataset.item); el.value = inr(it ? it.planned : toNum(el.value)); }
+      else { const it = itemOf(el.dataset.item); el.value = inr(it ? plannedFor(it, thisMonth()) : toNum(el.value)); }
     }
     if (!el.closest || !(el.classList.contains('due-input') || el.dataset.act === 'skip-bill')) return;
     const row = el.closest('.bill');
