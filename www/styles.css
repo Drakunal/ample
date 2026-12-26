@@ -1203,3 +1203,93 @@ div.callout.slim.ahead { cursor: default; }
 @media (max-height: 660px) { .keypad button { height: 36px; font-size: 22px; } #fItems .chip, .when .chip, .when .note-input { height: 36px; min-height: 36px; } }
 /* The month in a goal deposit needs room for "December 2026" */
 .dep { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) auto; gap: 8px; }
+
+/* Next month's budget. Keep the original page and its scroll position behind it. */
+.plan-top { align-items: center; flex-wrap: wrap; }
+.preview-link { font-size: 14px; color: var(--accent); }
+.secondary.preview-link { background: var(--surface); box-shadow: var(--lift); }
+body:has(#budget:not([hidden])) { overflow: hidden; }
+#budget {
+  position: fixed; inset: 0; z-index: 40; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--bg); overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+#budget::before { content: ""; position: sticky; top: 0; z-index: 1; display: block; height: var(--sat); background: var(--bg); }
+.budget-layout { margin: 0 auto; max-width: 640px; padding: 18px var(--gut) calc(var(--sab) + 104px); }
+#preview .top { margin-bottom: 22px; }
+#preview .top p { margin-top: 3px; }
+.budget-overview { display: grid; gap: 28px; align-items: start; }
+.budget-total { display: block; color: var(--accent); font: 500 40px/1.12 var(--display); letter-spacing: -.03em; margin: 8px 0 16px; }
+.budget-rows { display: grid; gap: 6px; margin: 0; color: var(--muted); font-size: 14px; }
+.budget-rows > div { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+.budget-rows dd { margin: 0; font-weight: 600; color: var(--ink); }
+#preview .budget-rows { padding-top: 14px; border-top: 1px solid var(--line-2); }
+#preview .pane p { margin: 14px 0 0; }
+.budget-line {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 14px;
+  scroll-margin: calc(var(--sat) + 16px) 0 calc(var(--sab) + 88px);
+  background: none; border: 0; width: 100%; text-align: left; min-height: 60px; padding: 12px 16px; font-weight: 550;
+}
+.budget-line b { font-weight: 600; }
+.budget-line small { display: block; color: var(--muted); font-size: 13px; }
+.budget-line .budget-edit { color: var(--accent); font-size: 14px; font-weight: 650; }
+.budget-line:hover, .budget-line.selected { background: var(--accent-soft); }
+#preview[inert] .budget-edit { display: none; }
+#preview[inert] .budget-line { grid-template-columns: minmax(0, 1fr) auto; }
+.budget-line:focus-visible { outline-offset: -3px; }
+#budgetNotice { margin-bottom: 20px; }
+#budgetNotice, #budgetError { color: var(--over); font-size: 14px; }
+#budgetError:not(:empty) { margin-top: 12px; }
+#budget:not([hidden]) ~ .toast { bottom: calc(var(--sab) + 22px); }
+#budget:has(#budgetEditor:not([hidden])) ~ .toast, .toast:not(.show) button { visibility: hidden; }
+
+/* A single editor moves from a phone sheet to a desktop column without losing focus. */
+#budgetEditor:not([hidden]) {
+  position: fixed; inset: var(--sat) 0 var(--budget-inset, 0px); z-index: 2;
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.budget-scrim { position: absolute; inset: 0; background: var(--scrim); }
+.budget-panel {
+  position: relative; width: 100%; max-width: 520px; max-height: 100%; background: var(--surface);
+  overflow-y: auto; overscroll-behavior: contain; scroll-padding-bottom: 82px;
+  padding: 0 var(--gut); border-radius: var(--r-l) var(--r-l) 0 0;
+  transform: translateY(var(--drag, 0px)); transition: transform .3s var(--ease);
+}
+.dragging .budget-panel { transition: none; }
+.budget-grab { touch-action: none; cursor: grab; padding: 10px 0 16px; }
+.budget-grab .eyebrow { color: var(--accent); font-weight: 600; }
+#budgetTitle { margin-top: 4px; font: 520 30px/1.1 var(--display); letter-spacing: -.02em; }
+.budget-panel label { color: var(--muted); font-size: 14px; }
+.budget-field { display: flex; align-items: center; padding-left: 14px; gap: 8px; background: var(--sunk); margin: 6px 0 14px; border-radius: var(--r-s); color: var(--muted); font-size: 22px; }
+.budget-field:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 3px var(--accent-soft); background: var(--surface); }
+#budgetAmount { min-width: 0; padding: 8px 12px 8px 0; min-height: 52px; color: var(--ink); font-size: 24px; background: transparent; box-shadow: none; }
+#budgetImpact { background: var(--accent-soft); border-radius: var(--r); padding: 14px 16px; margin-top: 16px; font-size: 14px; }
+.budget-change { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; margin: 5px 0; font: 480 22px/1.15 var(--display); color: var(--ink-2); }
+.budget-change strong { font-size: 30px; font-weight: 550; color: var(--ink); }
+#budgetImpact b { font-weight: 610; }
+#budgetImpact p { margin-top: 6px; }
+.budget-actions { display: grid; grid-template-columns: auto 1fr; gap: 10px; position: sticky; bottom: 0; padding: 16px 0 calc(var(--sab) + 16px); background: var(--surface); }
+.budget-actions .primary { padding: 6px 12px; }
+@media (max-height: 560px) {
+  .budget-grab { padding-bottom: 8px; }
+  .budget-grab .eyebrow, #budgetTitle { display: inline; margin-right: 8px; }
+  #budgetTitle { font-size: 22px; }
+  #budgetImpact { padding: 10px 12px; margin-top: 10px; }
+  .budget-actions { padding: 10px 0 calc(var(--sab) + 10px); }
+}
+/* In landscape the keyboard may leave room only for the field. Let the actions scroll. */
+@media (max-height: 320px) {
+  .budget-actions { position: static; }
+  .budget-panel { scroll-padding-bottom: 0; }
+  .budget-grab { padding-bottom: 2px; }
+}
+@media (min-width: 960px) {
+  .budget-layout { max-width: 1060px; padding-top: 44px; }
+  .budget-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 36px; }
+  .budget-layout:has(#budgetEditor:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: start; }
+  #preview[inert] .budget-overview { grid-template-columns: 1fr; gap: 28px; }
+  #budgetEditor:not([hidden]) { position: sticky; top: calc(var(--sat) + 36px); height: auto; }
+  .budget-panel { padding: 0 26px; max-height: calc(100dvh - var(--sat) - 64px); border-radius: var(--r-l); box-shadow: var(--lift); }
+  .budget-grab { cursor: auto; touch-action: auto; padding: 26px 0 22px; }
+  .budget-grab .handle, .budget-scrim { display: none; }
+  .budget-actions { padding: 24px 0; }
+}

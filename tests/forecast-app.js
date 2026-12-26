@@ -6,7 +6,7 @@ const { Script } = require('node:vm');
 const app = new Script(readFileSync(join(__dirname, '../www/app.js'), 'utf8'), { filename: 'app.js' });
 const noop = () => {};
 
-function openApp(data, date = new Date(2026, 11, 15, 12)) {
+function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup) {
   let backup = JSON.stringify({
     version: 2, created: '2026-12', items: [], entries: [], goals: [], ...data
   });
@@ -17,13 +17,23 @@ function openApp(data, date = new Date(2026, 11, 15, 12)) {
   }
   let click, input, focusout, visibilitychange;
   const projection = {};
+  const storage = {
+    writes: 0, blocked: false,
+    // Simulate another tab replacing the saved data before its storage event arrives.
+    replace(data) { backup = JSON.stringify(data); }
+  };
   const element = () => ({
-    addEventListener: noop, setAttribute: noop, style: { setProperty: noop },
+    addEventListener: noop, setAttribute: noop, focus: noop, select: noop, style: { setProperty: noop },
     classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
     querySelector: () => null, querySelectorAll: () => []
   });
   const main = element(), chips = element();
   const elements = { '#main': main, '#side': null, '#projBody': projection, '#fItems': chips };
+  for (const id of ['budget', 'preview', 'budgetEditor', 'budgetAmount', 'budgetImpact', 'budgetError', 'budgetSave']) {
+    elements['#' + id] = { ...element(), id };
+  }
+  elements['#budget'].hidden = elements['#budgetEditor'].hidden = true;
+  const budgetAmount = Object.assign(elements['#budgetAmount'], { type: 'text', dataset: {}, closest: () => null });
   const document = {
     body: { dataset: {} },
     querySelector: s => s in elements ? elements[s] : element(),
@@ -35,14 +45,22 @@ function openApp(data, date = new Date(2026, 11, 15, 12)) {
       if (type === 'visibilitychange') visibilitychange = handler;
     }
   };
+  const window = { addEventListener: noop, scrollTo: noop };
+  if (phoneBackup) window.Capacitor = { isNativePlatform: () => true, Plugins: { NestBackup: phoneBackup } };
   app.runInNewContext({
-    Date: Clock, document, window: { addEventListener: noop, scrollTo: noop }, history: { pushState: noop }, location: {},
+    Date: Clock, document, window, history: { pushState: noop }, location: {},
     localStorage: {
       getItem: key => key === 'nest.v1' ? backup : null,
-      setItem(key, value) { if (key === 'nest.v1') backup = value; }
+      setItem(key, value) {
+        if (key !== 'nest.v1') return;
+        if (storage.blocked) throw new Error('Storage unavailable');
+        storage.writes++;
+        backup = value;
+      }
     },
     matchMedia: () => ({ matches: true }), setInterval: noop, setTimeout: noop, clearTimeout: noop, console
   });
+  storage.writes = 0; // Exclude startup normalization and migration.
   function tap(dataset) {
     now += 1000; // Let the post-render tap guard expire.
     click({ target: { closest: () => ({ dataset }) }, preventDefault: noop });
@@ -60,7 +78,14 @@ function openApp(data, date = new Date(2026, 11, 15, 12)) {
     return target.value;
   }
   function resume(date) { now = date.getTime(); visibilitychange(); }
-  return { main, tap, projection, setReturn, edit, blur, resume, chips, saved: () => JSON.parse(backup) };
+  function draft(value) {
+    budgetAmount.value = String(value);
+    input({ target: budgetAmount });
+  }
+  return {
+    main, tap, projection, setReturn, edit, blur, resume, chips, saved: () => JSON.parse(backup),
+    storage, draft, blurDraft: () => focusout({ target: budgetAmount }), get: document.querySelector
+  };
 }
 
 module.exports = { openApp };

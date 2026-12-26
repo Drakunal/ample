@@ -10,7 +10,7 @@
   <title>Ample</title>
   <link rel="preload" href="fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/newsreader-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=57">
+  <link rel="stylesheet" href="styles.css?v=58">
 </head>
 <body>
   <div class="app">
@@ -25,6 +25,13 @@
 
   <nav class="tabbar" aria-label="Sections" data-nav></nav>
   <button class="fab" data-act="add"><span aria-hidden="true">+</span> Add spend</button>
+
+  <div id="budget" role="dialog" aria-modal="true" aria-label="Next month’s budget" aria-owns="toast" hidden>
+    <div class="budget-layout">
+      <div id="preview"></div>
+      <div id="budgetEditor" role="dialog" aria-modal="true" aria-labelledby="budgetTitle" hidden></div>
+    </div>
+  </div>
 
   <div class="sheet" id="sheet" aria-hidden="true">
     <div class="sheet-scrim" data-act="sheet-close"></div>
@@ -58,6 +65,6 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=60"></script>
+  <script src="app.js?v=61"></script>
 </body>
 </html>
