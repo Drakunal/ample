@@ -72,6 +72,9 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup) {
     return { dataset, value: String(value), classList: { contains: c => c === 'iamt' }, closest: () => null };
   }
   function edit(dataset, value) { input({ target: amountField(dataset, value) }); }
+  function select(dataset, value) {
+    input({ target: { ...element(), dataset, value, closest: () => null } });
+  }
   function blur(dataset, value) {
     const target = amountField(dataset, value);
     focusout({ target });
@@ -83,7 +86,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup) {
     input({ target: budgetAmount });
   }
   return {
-    main, tap, projection, setReturn, edit, blur, resume, chips, saved: () => JSON.parse(backup),
+    main, tap, projection, setReturn, edit, select, blur, resume, chips, saved: () => JSON.parse(backup),
     storage, draft, blurDraft: () => focusout({ target: budgetAmount }), get: document.querySelector
   };
 }

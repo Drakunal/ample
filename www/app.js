@@ -321,11 +321,9 @@
     it.hist = writeHistory(it.hist, month, 'amount', amount, historyStart(it, it.hist, month));
     it.planned = amount;
   }
-  const plannedTotal = () => sum(itemsFor(thisMonth()), i => i.planned);
   const itemOf = id => S.items.find(i => i.id === id);
   const itemName = id => (itemOf(id) || {}).name || 'Other';
   const firstMonth = () => [S.created, ...S.entries.map(e => e.date.slice(0, 7))].sort()[0];
-  const planSavings = () => incomeFor(thisMonth()) - plannedTotal() - investPlanned(thisMonth());
 
   function stats(month, draft) {
     const es = S.entries.filter(e => e.date.slice(0, 7) === month);
@@ -372,26 +370,97 @@
   const linkedTo = g => S.invest.filter(v => v.goalId === g.id);
   const fundOf = g => g.start + sum(g.moves, m => m.amount) + sum(linkedTo(g), v => invValue(v));
   const goalReached = g => r2(cashNeed(g) - fundOf(g)) <= 0;
-  // How much goes into each goal per month. Set amounts first, then each goal's own track record,
-  // then whatever the plan leaves is shared among the rest, so nothing is counted twice.
-  function goalRates() {
-    const res = {}, auto = [];
-    let pool = planSavings();
-    for (const g of S.goals) {
-      if (goalReached(g)) { res[g.id] = { rate: 0, basis: '' }; continue; }   // reached goals take nothing
-      const linkedMonthly = sum(linkedTo(g), v => invMonthly(v, thisMonth()));
-      if (g.monthly > 0 || linkedMonthly > 0) {
-        const parts = [g.monthly > 0 ? `the ${inr(g.monthly)} a month you set` : '', linkedMonthly > 0 ? `${inr(linkedMonthly)} a month from linked investments` : ''].filter(Boolean);
-        res[g.id] = { rate: g.monthly + linkedMonthly, plain: g.monthly, linked: linkedMonthly, basis: parts.join(' plus ') };
-        pool -= g.monthly;   // linked investments are already set aside in the plan
-        continue;
-      }
-      auto.push(g);
+  // Reuse the current row as the forecast advances through sorted history.
+  // Match the Plan readers: the first amount also covers earlier active months.
+  function scheduledAmount(line, from = line.from) {
+    let i = 0;
+    return month => {
+      if (month < from || (line.until && month > line.until)) return 0;
+      if (i && line.hist[i].from > month) i = 0;
+      while (i + 1 < line.hist.length && line.hist[i + 1].from <= month) i++;
+      return line.hist[i].amount;
+    };
+  }
+
+  // A pause or end date must not switch a linked goal to spending the cash
+  // surplus. Ignore rows superseded on the same date or outside active months.
+  function hasScheduledAmount(v) {
+    return v.hist.some((h, i) => {
+      const start = i === 0 || h.from < v.from ? v.from : h.from;
+      return h.amount > 0 && (!v.until || start <= v.until)
+        && (!v.hist[i + 1] || start < v.hist[i + 1].from);
+    });
+  }
+
+  function forecastFunds() {
+    // Valuations use the transaction timestamp. Payment credit always belongs
+    // to the assigned calendar month, even if the valuation already includes it.
+    const payments = new Map();
+    for (const c of S.contribs) {
+      if (!payments.has(c.invId)) payments.set(c.invId, new Map());
+      const months = payments.get(c.invId), k = c.date.slice(0, 7);
+      months.set(k, (months.get(k) || 0) + c.amount);
     }
-    // Goals without a set amount share what the plan leaves evenly, so one deposit never swings a forecast.
-    const share = auto.length ? Math.max(pool, 0) / auto.length : 0;
-    for (const g of auto) res[g.id] = { rate: share, plain: share, linked: 0, basis: auto.length > 1 ? `an even share of what your plan leaves, ${inr(share)} a month` : `what your plan leaves, ${inr(share)} a month` };
-    return res;
+    return S.invest.map(v => ({
+      v, value: invValue(v), scheduled: scheduledAmount(v),
+      paid: k => r2(payments.get(v.id)?.get(k) || 0),
+    }));
+  }
+
+  // An overpayment in one fund never covers another fund or a later month.
+  function forecastMonth(funds, month) {
+    let planned = 0, due = 0, count = 0;
+    for (const f of funds) {
+      const amount = f.scheduled(month);
+      if (amount > 0) count++;
+      planned += amount;
+      due += Math.max(amount - f.paid(month), 0);
+    }
+    return { planned, due, count };
+  }
+
+  // The recurring plan reserves gross investments once. One-month overrides
+  // and actual spending affect Home, not the recurring savings available here.
+  function plannedSavings() {
+    const firstSpend = new Map();
+    for (const e of S.entries) {
+      const k = e.date.slice(0, 7);
+      if (!firstSpend.has(e.itemId) || k < firstSpend.get(e.itemId)) firstSpend.set(e.itemId, k);
+    }
+    const costs = S.items.map(it => {
+      const first = firstSpend.get(it.id);
+      return scheduledAmount(it, first && first < it.from ? first : it.from);
+    });
+    const income = S.sources.map(x => scheduledAmount(x));
+    const investments = S.invest.map(v => scheduledAmount(v));
+    return k => sum(income, amount => amount(k)) - sum(costs, amount => amount(k)) - sum(investments, amount => amount(k));
+  }
+
+  // One snapshot per render. Only an actually funded goal releases its share.
+  // Compute each month's shared surplus once, as far ahead as the goals need.
+  function goalForecasts() {
+    const now = thisMonth(), savings = plannedSavings();
+    const links = new Map(S.goals.map(g => [g.id, []]));
+    for (const f of forecastFunds()) links.get(f.v.goalId)?.push(f);
+    const automatic = new Set(), results = new Map(), shares = [];
+    let allocated = 0;
+    for (const g of S.goals) {
+      const funds = links.get(g.id);
+      const held = g.start + sum(g.moves, m => m.amount) + sum(funds, f => f.value);
+      if (r2(cashNeed(g) - held) <= 0) continue;
+      if (g.monthly > 0) allocated += g.monthly;
+      else if (!funds.some(f => hasScheduledAmount(f.v))) automatic.add(g);
+    }
+    const avail = Math.max(savings(now), 0);
+    function share(month, offset) {
+      if (shares[offset] === undefined) shares[offset] = Math.max(savings(month) - allocated, 0) / automatic.size;
+      return shares[offset];
+    }
+    function forGoal(g) {
+      if (!results.has(g)) results.set(g, goalMath(g, links.get(g.id), now, automatic.has(g) ? share : null, automatic.size));
+      return results.get(g);
+    }
+    return { forGoal, allocated, avail };
   }
   // Actual average of past months' deposits, shown for information only.
   function goalAverage(g) {
@@ -400,36 +469,42 @@
     const first = past.map(m => m.month).sort()[0];
     return { avg: sum(past, m => m.amount) / (mIdx(now) - mIdx(first)), first };
   }
-  function goalMath(g) {
+  function goalMath(g, funds, now, share, sharingCount) {
     const fees = g.price * g.feesPct / 100;
     const down = g.loan ? g.price * g.downPct / 100 : g.price;
     const need = down + fees;
     const movedTotal = sum(g.moves, m => m.amount);
-    const links = linkedTo(g), linkedValue = sum(links, v => invValue(v));
+    const linkedValue = sum(funds, f => f.value);
     const fund = g.start + movedTotal + linkedValue;
     const remaining = Math.max(r2(need - fund), 0);
-    const R = goalRates()[g.id] || { rate: 0, plain: 0, linked: 0, basis: '' };
-    const { rate, basis } = R;
-    const now = thisMonth(), next = addMonths(now, 1);
+    const start = mIdx(now), next = mKey(start + 1);
     const inPlain = sum(g.moves.filter(m => m.month === now), m => m.amount);
-    const schedule = links.map(v => ({ id: v.id, monthly: invMonthly(v, now) }));
-    const current = forecastMonth(schedule, S.contribs, now);
-    const upcoming = forecastMonth(schedule, S.contribs, next);
-    const paidWithinTarget = inPlain + current.paid + (next <= g.by ? upcoming.paid : 0);
-    let monthsToGo;
-    if (remaining === 0) monthsToGo = 0;
-    else if (!(rate > 0) && !(linkedValue > 0 && links.some(v => v.rate > 0))) monthsToGo = Infinity;
-    else {
-      // Month by month: linked investments grow at their expected return, other money does not.
-      const lr = linkedValue > 0 ? sum(links, v => invValue(v) * v.rate) / linkedValue : (links.length ? sum(links, v => v.rate) / links.length : 0);
+    const paidWithinTarget = inPlain + sum(funds, f => f.paid(now)) + (next <= g.by ? sum(funds, f => f.paid(next)) : 0);
+    let monthsToGo = remaining === 0 ? 0 : Infinity, basis = '';
+    if (remaining > 0) {
+      // Only linked holdings grow. A zero contribution today can still have a
+      // future start, so use the entire schedule up to the existing 100-year cap.
+      const lr = linkedValue > 0 ? sum(funds, f => f.value * f.v.rate) / linkedValue
+        : (funds.length ? sum(funds, f => f.v.rate) / funds.length : 0);
       const mr = lr / 1200;
-      let inv = linkedValue, plainSum = g.start + movedTotal;
-      monthsToGo = Infinity;
-      for (let m = 1; m <= 1200; m++) {
-        inv = inv * (1 + mr) + (m === 1 ? current.due : m === 2 ? upcoming.due : R.linked);
-        plainSum += m === 1 ? Math.max(R.plain - inPlain, 0) : R.plain;
-        // Compare at paise precision without rounding away compounded returns.
-        if (r2(need - (inv + plainSum)) <= 0) { monthsToGo = m; break; }
+      let inv = linkedValue, cash = g.start + movedTotal;
+      let firstCash, firstLinked, varies = false;
+      for (let i = 0; i < 1200; i++) {
+        const month = mKey(start + i);
+        const linked = forecastMonth(funds, month);
+        const plain = share ? share(month, i) : g.monthly;
+        if (!i) { firstCash = plain; firstLinked = linked.planned; }
+        if (plain !== firstCash || linked.planned !== firstLinked) varies = true;
+        inv = inv * (1 + mr) + linked.due;
+        cash += i === 0 ? Math.max(plain - inPlain, 0) : plain;
+        if (r2(need - (inv + cash)) <= 0) { monthsToGo = i + 1; break; }
+      }
+      if (varies) basis = share ? 'based on your scheduled plan' : 'based on your scheduled contributions';
+      else if (share) basis = sharingCount > 1 ? `at an even share of what your plan leaves, ${inr(firstCash)} a month`
+        : `at what your plan leaves, ${inr(firstCash)} a month`;
+      else {
+        const parts = [g.monthly > 0 ? `the ${inr(g.monthly)} a month you set` : '', firstLinked > 0 ? `${inr(firstLinked)} a month from linked investments` : ''].filter(Boolean);
+        basis = parts.length ? 'at ' + parts.join(' plus ') : 'from growth on linked investments';
       }
     }
     const reach = remaining === 0 ? now : Number.isFinite(monthsToGo) ? addMonths(now, monthsToGo - 1) : null;
@@ -440,30 +515,13 @@
     const slack = Number.isFinite(monthsToGo) ? monthsLeft - monthsToGo : -Infinity;
     const P = g.loan ? Math.max(g.price - down, 0) : 0, r = g.rate / 1200, n = Math.round(g.years * 12);
     const emi = g.loan && n > 0 ? (r > 0 ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n) : 0;
-    return { down, fees, need, fund, movedTotal, remaining, rate, basis, monthsToGo, reach, monthsLeft, passed, needPerMonth, slack, loan: P, emi, n };
+    return { down, fees, need, fund, movedTotal, remaining, linkedValue, basis, monthsToGo, reach, monthsLeft, passed, needPerMonth, slack, loan: P, emi, n };
   }
   const allMoves = () => S.goals.flatMap(g => g.moves);
   const invActive = (v, k) => v.from <= k && (!v.until || k <= v.until);
   const invMonthly = (v, k) => { let a = v.hist[0] ? v.hist[0].amount : 0; for (const r of v.hist) if (r.from <= k) a = r.amount; return a; };
   const invFor = k => S.invest.filter(v => invActive(v, k)).map(v => Object.assign({}, v, { monthly: invMonthly(v, k) }));
   const invIn = (id, k) => r2(sum(S.contribs.filter(c => c.invId === id && c.date.slice(0, 7) === k), c => c.amount));
-  // Holdings already include early payments. Each payment covers only its own fund and month.
-  function forecastMonth(schedule, contributions, month) {
-    if (!schedule.length) return { paid: 0, due: 0 };
-    const byFund = new Map(schedule.map(v => [v.id, 0]));
-    for (const c of contributions) {
-      if (c.date.slice(0, 7) === month && byFund.has(c.invId)) {
-        byFund.set(c.invId, byFund.get(c.invId) + c.amount);
-      }
-    }
-    let paid = 0, due = 0;
-    for (const v of schedule) {
-      const received = r2(byFund.get(v.id));
-      paid += received;
-      due += Math.max(v.monthly - received, 0);
-    }
-    return { paid, due };
-  }
   // What an investment holds now: the last value the user gave, plus what went in after that.
   const invValue = v => v.base + sum(S.contribs.filter(c => c.invId === v.id && (c.at || 0) > v.baseAt), c => c.amount)
     + sum(S.loans.flatMap(l => l.repays).filter(r => r.to === v.id && (r.at || 0) > v.baseAt), r => r.amount)
@@ -789,26 +847,21 @@
     if (g.price <= 0) return ['Set a target amount under Customise.', 'over-t'];
     if (m.remaining === 0) return ['You have the full amount.', 'good-t'];
     if (m.passed) return [`The date you set, ${monthShort(g.by)}, has passed. Pick a new date under Customise.`, 'over-t'];
-    if (!m.reach) return [m.rate > 0 ? 'At this pace it takes more than 100 years. Put in more each month or lower the target.' : 'Nothing is going into this goal each month yet.', 'over-t'];
+    if (!m.reach) return ['No finish date on this plan. Try a larger monthly amount or a lower target.', 'over-t'];
     if (m.slack >= 0) return [m.slack === 0 ? `Right on time for ${monthShort(g.by)}.` : `${dur(m.slack)} ahead of ${monthShort(g.by)}.`, 'good-t'];
     return [`${dur(-m.slack)} behind ${monthShort(g.by)}. ${inrX(m.remaining)} left to save.`, 'over-t'];
   }
 
-  function goalAllocation() {
-    const allocated = sum(S.goals.filter(x => x.monthly > 0 && !goalReached(x)), x => x.monthly);
-    const avail = Math.max(planSavings(), 0);
-    return { allocated, avail, excess: Math.max(allocated - avail, 0) };
-  }
-  const allocWarnHtml = (i = 1) => {
-    const a = goalAllocation();
-    return a.excess > 0 ? `<div class="callout warn slim rv" style="--i:${i};margin:0 0 20px"><p>Your goals allocate <b>${inr(a.allocated)}/month</b>, which is <b>${inr(a.excess)}</b> more than the ${inr(a.avail)} your Plan leaves.</p></div>` : '';
+  const allocWarnHtml = ({ allocated, avail }, i = 1) => {
+    const excess = Math.max(allocated - avail, 0);
+    return excess > 0 ? `<div class="callout warn slim rv" style="--i:${i};margin:0 0 20px"><p>Your goals allocate <b>${inr(allocated)}/month</b>, which is <b>${inr(excess)}</b> more than the ${inr(avail)} your Plan leaves.</p></div>` : '';
   };
 
-  function goalTop(g) {
-    const m = goalMath(g), [status, cls] = goalStatus(g, m);
+  function goalTop(g, forecast) {
+    const m = forecast.forGoal(g), [status, cls] = goalStatus(g, m);
     const emiShare = pct(m.emi, incomeFor(thisMonth()));
     const facts = [
-      ['You get there', m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'Never', m.reach && m.remaining ? `at ${m.basis}` : ''],
+      ['You get there', m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'No date yet', m.reach && m.remaining ? m.basis : ''],
       [`To hit ${monthShort(g.by)}`, inr(m.needPerMonth), m.remaining === 0 ? '' : 'a month on average'],
     ];
     const av = goalAverage(g);
@@ -823,7 +876,7 @@
     }
     if (av && av.avg > 0) facts.push(['You have averaged', inr(av.avg), `a month since ${monthShort(av.first)}`]);
     const links = linkedTo(g);
-    if (links.length) facts.push(['Funded by investments', inr(sum(links, v => invValue(v))), links.map(v => esc(v.name)).join(', ')]);
+    if (links.length) facts.push(['Funded by investments', inr(m.linkedValue), links.map(v => esc(v.name)).join(', ')]);
     return `
       <section class="fund rv" style="--i:1">
         <span class="eyebrow">Saved for ${esc(g.name)}</span>
@@ -832,7 +885,7 @@
         <div class="meter ${m.fund <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
         <p class="status ${cls}">${status}</p>
       </section>
-      ${g.monthly > 0 ? allocWarnHtml(2) : ''}
+      ${g.monthly > 0 ? allocWarnHtml(forecast, 2) : ''}
       <div class="facts rv" style="--i:2">${facts.map(([k, v, d]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span><span class="d">${d}</span></div>`).join('')}</div>`;
   }
 
@@ -864,14 +917,14 @@
       </div>`).join('')}</div>`;
   }
 
-  function viewGoals() {
+  function viewGoals(forecast) {
     if (goalId === 'new') return viewNewGoal();
     const g = goalOf(goalId);
-    if (g) return viewGoal(g);
+    if (g) return viewGoal(g, forecast);
     goalId = null;
-    const total = sum(S.goals, x => goalMath(x).fund);
+    const total = sum(S.goals, x => forecast.forGoal(x).fund);
     const cards = S.goals.map(x => {
-      const m = goalMath(x);
+      const m = forecast.forGoal(x);
       return `<button class="gcard" data-act="open-goal" data-gid="${x.id}">
         <span class="gname"><b>${esc(x.name)}</b><small>${esc(kindLabel(x.kind))}${m.remaining === 0 ? ', reached' : m.reach ? `, by ${monthShort(m.reach)}` : ''}</small></span>
         <span class="gamt">${big(m.fund)}<small>of ${big(m.need)}</small></span>
@@ -883,7 +936,7 @@
       : `<div class="list rv" style="--i:1"><div class="empty-state"><strong>What are you saving for?</strong>A house, a car, a trip, an emergency fund. Add a goal and Ample shows when you get there.<br><button class="primary" data-act="new-goal">Add a goal</button></div></div>`;
     return `
       <header class="top rv"><div><h1>Goals</h1><p>${S.goals.length ? `${big(total)} saved across ${plural(S.goals.length, 'goal')}` : 'Save toward the things you want'}. <button class="link inline-link" data-act="tour-goals">How goals work</button></p></div></header>
-      ${allocWarnHtml(1)}
+      ${allocWarnHtml(forecast)}
       ${body}
       <section class="section rv" style="--i:2"><div class="sec-head"><h2>Savings by month</h2><span class="aside">tap a month</span></div>${monthsHtml()}</section>`;
   }
@@ -902,15 +955,14 @@
       <button class="primary rv" style="--i:4;width:100%;margin-top:20px" data-act="create-goal">Create goal</button>`;
   }
 
-  function goalMini(g) {
-    const m = goalMath(g);
+  function goalMini(g, m) {
     if (m.remaining === 0) return 'Fully saved';
     return `${m.reach ? `Reach ${monthShort(m.reach)}` : 'No finish date yet'}. ${inr(m.needPerMonth)} a month on average for ${monthShort(g.by)}.`;
   }
-  function viewGoal(g) {
+  function viewGoal(g, forecast) {
     const f = (key, label, type, attrs = '', hint = '') => `<label class="field"><span>${label}</span><input type="${type}" data-g="${key}" data-gid="${g.id}" value="${esc(g[key])}" ${attrs}>${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
     const money = (key, label, hint = '') => f(key, label, 'number', 'inputmode="numeric" min="0" data-words', `${g[key] >= 1000 ? `= ₹${lakhWords(g[key])}` : ''}${hint && g[key] >= 1000 ? '. ' : ''}${hint}`).replace('class="hint"', 'class="hint words"');
-    const form = `<p class="goal-mini" id="goalMini">${goalMini(g)}</p><div class="form-grid">
+    const form = `<p class="goal-mini" id="goalMini">${goalMini(g, forecast.forGoal(g))}</p><div class="form-grid">
         ${f('name', 'Name', 'text', 'maxlength="40"')}
         <label class="field"><span>Type</span><select data-g="kind" data-gid="${g.id}">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${g.kind === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
         ${money('price', g.loan ? 'Total price (₹)' : 'Target amount (₹)')}
@@ -939,7 +991,7 @@
       </div>`;
     return `
       <header class="top rv"><div><button class="link back-link" data-act="goals-home">‹ All goals</button><h1 id="goalName">${esc(g.name)}</h1><p id="goalKind" ${g.name.trim().toLowerCase() === kindLabel(g.kind).toLowerCase() ? 'hidden' : ''}>${esc(kindLabel(g.kind))}</p></div></header>
-      <div id="goalTop">${goalTop(g)}</div>
+      <div id="goalTop">${goalTop(g, forecast)}</div>
       ${disclose('t-' + g.id, 'Customise this goal', form, 3)}
       ${disclose('d-' + g.id, `Deposits <span class="muted" id="depTotal" style="font-weight:500;font-size:14px">${inr(sum(g.moves, m => m.amount))}</span>`, depHtml, 4)}
       <div class="rv" style="--i:5;margin-top:32px"><button class="secondary danger" style="width:100%" data-act="del-goal" data-gid="${g.id}">Delete this goal</button></div>`;
@@ -1320,9 +1372,10 @@
   }
 
   /* ================= side (desktop) ================= */
-  function renderSide() {
+  function renderSide(forecast) {
     const side = $('#side');
     if (!side || getComputedStyle(side).display === 'none') return;
+    if (!forecast && S.goals.length) forecast = goalForecasts();
     const st = stats(thisMonth());
     const recent = [...S.entries].sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)).slice(0, 5);
     const due = st.items.filter(b => b.fixed && b.planned > 0 && !st.settled.has(b.id) && (st.by[b.id] || 0) < b.planned);
@@ -1334,9 +1387,9 @@
     const lentBit = openL.length ? `<section><h2>Lent out</h2><span class="v">${inr(sum(openL, outOf))}</span><p>with ${plural(new Set(openL.map(l => l.name.trim().toLowerCase())).size, 'person', 'people')}. <button class="link" data-act="open-lent">See who</button></p></section>` : '';
     side.innerHTML = `
       ${monthBit}${lentBit}
-      ${S.goals.slice(0, 3).map(g => { const m = goalMath(g); return `<section><h2>${esc(g.name)}</h2><span class="v">${num(m.fund, 's-' + g.id, 'big')}</span><p>of ${big(m.need)} needed</p>
+      ${S.goals.slice(0, 3).map(g => { const m = forecast.forGoal(g); return `<section><h2>${esc(g.name)}</h2><span class="v">${num(m.fund, 's-' + g.id, 'big')}</span><p>of ${big(m.need)} needed</p>
         <div class="meter"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></div>
-        <dl><dt>You get there</dt><dd>${m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'Never'}</dd><dt>Target</dt><dd>${monthShort(g.by)}</dd></dl></section>`; }).join('')}
+        <dl><dt>You get there</dt><dd>${m.remaining === 0 ? 'Now' : m.reach ? monthShort(m.reach) : 'No date yet'}</dd><dt>Target</dt><dd>${monthShort(g.by)}</dd></dl></section>`; }).join('')}
       ${recent.length ? `<section><h2>Recent</h2><dl>${recent.map(e => `<dt>${esc(itemName(e.itemId))}<small>${esc(relDay(e.date))}</small></dt><dd>${inrX(e.amount)}</dd>`).join('')}</dl></section>` : ''}`;
     runCounters(side);
   }
@@ -1351,22 +1404,23 @@
   };
 
   function wealthTotals() {
-    const list = S.invest.map(v => ({ v, value: invValue(v) }));
+    const now = thisMonth(), list = forecastFunds();
     const total = sum(list, x => x.value);
-    const now = thisMonth(), schedule = invFor(now);
-    const monthly = sum(schedule, v => v.monthly);
-    const dueNext = forecastMonth(schedule, S.contribs, addMonths(now, 1)).due;
+    const { planned: monthly, count } = forecastMonth(list, now);
     const w = list.length ? (total > 0 ? sum(list, x => x.value * x.v.rate) / total : sum(S.invest, v => v.rate) / S.invest.length) : 10;
     const rate = projRate == null ? Math.round(w * 2) / 2 : projRate;
-    return { list, total, monthly, dueNext, rate };
+    return { list, total, monthly, count, now, rate };
   }
   function projHtml(t, bodyOnly) {
     const rate = t.rate, n = projYears * 12, r = rate / 1200;
     let val = t.total, put = t.total;
     const pts = [{ m: 0, val, put }];
-    // Wealth starts next month. Later months resume the full recurring plan.
+    // Wealth opens with today's holdings. Only future unpaid amounts are added.
+    const start = mIdx(t.now);
+    let varies = false;
     for (let m = 1; m <= n; m++) {
-      const add = m === 1 ? t.dueNext : t.monthly;
+      const add = forecastMonth(t.list, mKey(start + m)).due;
+      if (add !== t.monthly) varies = true;
       val = val * (1 + r) + add;
       put += add;
       if (m % Math.max(1, Math.round(n / 60)) === 0 || m === n) pts.push({ m, val, put });
@@ -1390,12 +1444,12 @@
         ${ticksX.map(yv => `<text class="c-axis" x="${x(yv * 12).toFixed(1)}" y="${H - 6}" text-anchor="middle">${yv === 0 ? 'Now' : `${yv}y`}</text>`).join('')}
       </svg>
       <div class="chart-leg"><span><i class="sw-put"></i>Put in</span><span><i class="sw-save"></i>Growth</span></div>
-      <p class="chart-note">Adds ${inr(t.monthly)} a month at ${rate}% a year, compounded monthly. Real returns vary; this is a guide, not a promise.</p>`;
+      <p class="chart-note">${varies ? 'Uses your scheduled contributions' : `Adds ${inr(t.monthly)} a month`} at ${rate}% a year, compounded monthly. Real returns vary; this is a guide, not a promise.</p>`;
     if (bodyOnly) return body;
     return `<div id="projBody">${body}</div>
       <div class="proj-controls">
         <label class="field"><span>Return: <b id="projRateVal">${rate}% a year</b></span>
-          <input type="range" id="projRate" min="1" max="20" step="0.5" value="${rate}" aria-label="Expected return per year"></label>
+          <input type="range" id="projRate" min="0" max="20" step="0.5" value="${rate}" aria-label="Expected return per year"></label>
         <div class="chips tight" role="radiogroup" aria-label="Period">${[1, 3, 5, 10, 15, 20, 30].map(yv => `<button class="chip" role="radio" aria-checked="${yv === projYears}" data-act="proj-years" data-y="${yv}">${yv}y</button>`).join('')}</div>
       </div>`;
   }
@@ -1410,11 +1464,11 @@
   function wealthHtml(i) {
     if (!S.invest.length) return `<section class="section rv" style="--i:${i}"><div class="sec-head"><h2>Wealth</h2></div>
       <div class="list"><div class="empty-state"><strong>Track what you are building</strong>Add your emergency fund, SIPs, PPF or FDs in Plan, with what they hold today, and see how they can grow.<br><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div></div></section>`;
-    const t = wealthTotals(), yr = thisMonth().slice(0, 4);
+    const t = wealthTotals(), yr = t.now.slice(0, 4);
     const tints = [100, 72, 50, 34, 22, 14, 8];
     const rows = [...t.list].sort((a, b) => b.value - a.value);
     const ef = sum(t.list.filter(x => x.v.kind === 'emergency'), x => x.value);
-    const needs = sum(itemsFor(thisMonth()).filter(x => x.group === 'needs'), x => x.planned);
+    const needs = sum(itemsFor(t.now).filter(x => x.group === 'needs'), x => x.planned);
     const months = needs > 0 ? ef / needs : 0;
     const addedYear = sum(S.contribs.filter(c => c.date.slice(0, 4) === yr), c => c.amount);
     return `<section class="section wealth rv" style="--i:${i}">
@@ -1433,7 +1487,7 @@
         }).join('')}</div>
       </div>
       <div class="facts">
-        <div class="fact"><span class="k">Going in each month</span><span class="v">${inr(t.monthly)}</span><span class="d">across ${plural(S.invest.filter(v => invMonthly(v, thisMonth()) > 0).length, 'investment')}</span></div>
+        <div class="fact"><span class="k">Planned this month</span><span class="v">${inr(t.monthly)}</span><span class="d">across ${plural(t.count, 'investment')}</span></div>
         <div class="fact"><span class="k">Added in ${yr}</span><span class="v">${inr(addedYear)}</span><span class="d">marked Invested on Home</span></div>
       </div>
       ${S.invest.some(v => v.kind === 'emergency') ? `<div class="pane ef-card">
@@ -1736,8 +1790,11 @@
     const main = $('#main');
     main.style.setProperty('--dx', `${dir * 18}px`);
     main.classList.remove('enter');
-    let html;
-    try { html = PAGES[view](); }
+    let html, forecast;
+    try {
+      if (view === 'goals') forecast = goalForecasts();
+      html = PAGES[view](forecast);
+    }
     catch (err) {
       console.error(err);
       html = `<div class="list"><div class="empty-state"><strong>This page could not be shown</strong>Your data is safe. ${view === 'goals' ? 'A goal may have a value Ample cannot work with; open it from All goals and check its numbers.' : ''}<br><button class="primary" data-act="nav" data-view="home">Go to Home</button>${view === 'goals' && goalId ? ' <button class="secondary" data-act="goals-home">All goals</button>' : ''}</div></div>`;
@@ -1746,7 +1803,7 @@
     lockUntil = Date.now() + 350;
     if (enter) { void main.offsetWidth; main.classList.add('enter'); }
     runCounters(main);
-    try { renderSide(); } catch (err) { console.error(err); }
+    try { renderSide(forecast); } catch (err) { console.error(err); }
     if (view === 'plan') loadBackupStatus();
   }
   // A tab opens on the current month, so a month picked elsewhere never follows you around.
@@ -1976,7 +2033,12 @@
   }
 
   /* ================= actions ================= */
-  const refreshGoal = g => { const el = $('#goalTop'); if (el && g) { el.classList.add('static'); el.innerHTML = goalTop(g); runCounters(el); } renderSide(); };
+  function refreshGoal(g) {
+    const forecast = goalForecasts(), el = $('#goalTop'), mini = $('#goalMini');
+    if (el && g) { el.classList.add('static'); el.innerHTML = goalTop(g, forecast); runCounters(el); }
+    if (mini && g) mini.textContent = goalMini(g, forecast.forGoal(g));
+    renderSide(forecast);
+  }
   function loadBackupStatus() {
     const el = $('#backupStatus');
     if (!el || !NB) return;
@@ -2323,7 +2385,6 @@
       else { const [lo, hi] = LIMITS[k] || [0, 1e12]; g[k] = Math.min(Math.max(toNum(el.value), lo), hi); }
       save({ soft: true }); refreshGoal(g);
       const kl = $('#goalKind'); if (kl) { kl.textContent = kindLabel(g.kind); kl.hidden = g.name.trim().toLowerCase() === kindLabel(g.kind).toLowerCase(); }
-      const mini = $('#goalMini'); if (mini) mini.textContent = goalMini(g);
     } else if ('income' in d) {
       const row = S.incomes.find(r => r.from === d.from); if (!row) return;
       if (d.k === 'amount') row.amount = Math.max(toNum(el.value), 0);
