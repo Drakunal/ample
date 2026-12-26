@@ -227,7 +227,17 @@
     const send = () => { try { NB.saveState({ json: JSON.stringify(S), force: !!opts.force }).catch(() => {}); } catch (e) { /* ignore */ } };
     if (opts.soft) mirrorT = setTimeout(send, 500); else send();
   }
-  function persistLocal() { try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) { return false; } }
+  // Keep the exact bytes we acknowledged. Normalizing another tab's data can
+  // add legacy defaults, so reserializing the model is not a revision check.
+  let localCopy = null;
+  function persistLocal(state = S) {
+    try {
+      const json = JSON.stringify(state);
+      localStorage.setItem(KEY, json);
+      localCopy = json;
+      return true;
+    } catch (e) { return false; }
+  }
   function save(opts = {}) {
     // Undo steps are whole snapshots: a change that is not one of them ends them, so Undo can never wipe it.
     if (!opts.force && undoStack.length) { undoStack.length = 0; if (undoFn) { undoFn = null; $('#toast').classList.remove('show'); } }
@@ -317,7 +327,7 @@
   const firstMonth = () => [S.created, ...S.entries.map(e => e.date.slice(0, 7))].sort()[0];
   const planSavings = () => incomeFor(thisMonth()) - plannedTotal() - investPlanned(thisMonth());
 
-  function stats(month) {
+  function stats(month, draft) {
     const es = S.entries.filter(e => e.date.slice(0, 7) === month);
     const by = {};
     let other = 0;
@@ -326,29 +336,34 @@
     for (const e of es) { if (active.has(e.itemId)) by[e.itemId] = r2((by[e.itemId] || 0) + e.amount); else other = r2(other + e.amount); }
     const spent = r2(sum(es, e => e.amount));
     items = items.map(it => {
+      // Preview a total budget on the derived item. The spend below is still a floor.
+      if (!it.fixed && draft?.month === month && it.id === draft.id) return { ...it, planned: draft.amount };
       const a = it.fixed ? onceFor(it, month, by[it.id] || 0) : null;
       return a == null || a === it.planned ? it : Object.assign({}, it, { usual: it.planned, planned: a, skipped: a === 0 });
     });
-    let planned = 0, committed = other, left = 0, varLeft = 0, overBy = 0;
+    const closed = month < thisMonth();
+    let planned = 0, committed = other, fixedCommitted = 0, left = 0, varLeft = 0, overBy = 0;
     const groups = { needs: 0, wants: 0 };
     const settled = new Set(es.filter(e => e.via === 'pay').map(e => e.itemId));
     for (const it of items) {
       const s = by[it.id] || 0;
-      if (it.fixed && settled.has(it.id)) { planned += it.planned; committed += s; groups[it.group] += s; continue; }
       const pl = it.planned;
-      planned += it.planned;
-      committed += Math.max(s, pl);
+      const paid = it.fixed && settled.has(it.id);
+      const cost = closed || paid ? s : Math.max(s, pl);
+      planned += pl;
+      committed += cost;
+      if (it.fixed) fixedCommitted += cost;
+      groups[it.group] += s;
+      if (paid) continue;
       left += Math.max(pl - s, 0);
       if (!it.fixed) varLeft += Math.max(pl - s, 0);
       overBy += Math.max(s - it.planned, 0);
-      groups[it.group] += s;
     }
     overBy += other;
     // A closed month counts only what was actually spent.
-    const closed = month < thisMonth();
     if (closed) { committed = spent; left = 0; varLeft = 0; }
     const income = incomeFor(month);
-    return { es, by, other, spent, planned, committed, left, varLeft, overBy, groups, income, closed, items, settled, onTrack: income - committed };
+    return { es, by, other, spent, planned, committed, fixedCommitted, left, varLeft, overBy, groups, income, closed, items, settled, onTrack: income - committed };
   }
 
   const goalOf = id => S.goals.find(g => g.id === id);
@@ -463,8 +478,8 @@
   // A closed month counts only what actually went in; an open month also counts what is still to go in.
   // Tapping Invest settles the line at the amount put in, as Pay does for a bill.
   const investingIn = (k, st) => sum(invMonth(k), v => st.closed || invTapped(v.id, k) ? invIn(v.id, k) : Math.max(v.monthly, invIn(v.id, k)));
-  function monthMoney(k) {
-    const st = stats(k), investing = investingIn(k, st);
+  function monthMoney(k, draft) {
+    const st = stats(k, draft), investing = investingIn(k, st);
     const lent = sum(S.loans.filter(l => l.from === 'cash' && l.date.slice(0, 7) === k), l => l.amount);
     const back = sum(S.loans.flatMap(l => l.repays).filter(r => r.to === 'cash' && r.date.slice(0, 7) === k), r => r.amount);
     return { st, investing, lent, back, left: st.income + back - st.committed - investing - lent };
@@ -679,7 +694,7 @@
     }
 
     return `
-      <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1><p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : ahead ? 'Next month, for bills paid early' : 'Past month, still editable'}</p></div>${stepper()}</header>
+      <header class="top rv"><div><h1>${isNow ? mName(viewMonth) : monthLabel(viewMonth)}</h1>${ahead ? `<button class="link preview-link" data-act="preview">Plan ${mn} ›</button>` : `<p>${isNow ? `${viewMonth.slice(0, 4)}, ${plural(dLeft, 'day')} left` : 'Past month, still editable'}</p>`}</div>${stepper()}</header>
       ${!S.items.length || !st.income ? `<div class="banner rv"><strong>Set up your plan</strong><p>Add your income and your monthly budget lines, and Home starts showing what you can spend and save.</p><button class="primary" data-act="nav" data-view="plan">Open Plan</button></div>` : ''}
       ${hero}${callout}
       ${sec('Fixed costs', !bills.length && allBills.length ? 'all skipped' : bills.length ? `${paidCount} of ${bills.length} paid${due ? `, ${inr(due)} due` : ''}` : '', billRows, pips)}
@@ -995,7 +1010,8 @@
       </section>`;
     };
     return `
-      <header class="top rv"><div><h1>Plan</h1><p>Your monthly budget. Everything here is editable. <button class="link inline-link" data-act="tour-start">Take the tour</button></p></div></header>
+      <header class="top plan-top rv"><div><h1>Plan</h1><p>From ${mName(thisMonth())} on · <button class="link inline-link" data-act="tour-start">Take the tour</button></p></div>
+        <button class="secondary preview-link" data-act="preview">Preview ${mName(nextMonth())} ›</button></header>
       <section class="pane rv" style="--i:1">
         <div class="sec-head" style="padding:0 0 4px"><h2>Income</h2><span class="num" id="incTotal">${inr(incomeFor(thisMonth()))}<small> a month</small></span></div>
         <p>Everything that comes in each month: salary in hand, freelance, consultation, business and more. Changes apply from ${mName(thisMonth())} on.</p>
@@ -1045,6 +1061,262 @@
         <div class="pane"><p class="muted" style="font-size:14px;margin-bottom:12px">Erases every spend, goal and budget line on this phone${native ? ', after saving one last backup' : ''}.</p>
           <button class="secondary danger" data-act="reset">Start over</button></div>
       </section>`;
+  }
+
+  /* ================= next month's budget ================= */
+  // The preview has its own month and draft. Home's navigation and Plan's live
+  // fields keep their usual meaning, and a backup can only see committed data.
+  let budget = null;
+  const balanceText = n => n < 0 ? `${inrX(-n)} short` : inrX(n);
+  const budgetRow = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+  function renderPreview() {
+    const { month } = budget;
+    const { st, investing, lent, back, left } = monthMoney(month);
+    const variable = st.items.filter(it => !it.fixed);
+    const costs = r2(st.committed - st.fixedCommitted - st.other);
+    const rows = variable.map(it => {
+      const scheduled = it.hist.some(h => h.from === month);
+      const spent = st.by[it.id] || 0;
+      const note = [scheduled ? `Scheduled from ${mName(month)}` : '', spent ? `${inrX(spent)} spent` : ''].filter(Boolean).join(' · ');
+      return `<button class="budget-line" data-act="budget-edit" data-id="${it.id}">
+        <span>${esc(it.name)}${note ? `<small>${note}</small>` : ''}</span>
+        <b>${inrX(it.planned)}</b><span class="budget-edit">Edit</span></button>`;
+    }).join('');
+    $('#preview').innerHTML = `<header class="top"><div>
+        <button class="link back-link" data-act="preview-close">‹ ${view === 'home' ? 'Home' : 'Plan'}</button>
+        <h1>${monthLabel(month)}</h1><p>Next month’s budget</p></div></header>
+      <div id="budgetNotice" role="alert" hidden></div>
+      <div class="budget-overview">
+        <section class="pane">
+          <span class="eyebrow">Left at month end</span>
+          <strong class="budget-total ${left < 0 ? 'over-t' : ''}">${balanceText(r2(left))}</strong>
+          <dl class="budget-rows">
+            ${budgetRow('Income', inrX(st.income))}
+            ${back ? budgetRow('Paid back to you', inrX(back)) : ''}
+            ${budgetRow('Fixed costs', inrX(st.fixedCommitted))}
+            ${budgetRow('Variable costs', inrX(costs))}
+            ${st.other ? budgetRow('Unplanned spending', inrX(st.other)) : ''}
+            ${budgetRow('Investments', inrX(investing))}
+            ${lent ? budgetRow('Lent out', inrX(lent)) : ''}
+          </dl>
+          ${st.spent ? `<p>Includes ${inrX(st.spent)} already spent.</p>` : ''}
+        </section>
+        <section><div class="sec-head"><h2>Variable costs</h2></div>
+          <div class="list">${rows || '<p class="empty-state">Add a variable cost in Plan to set its budget for next month.</p>'}</div>
+        </section>
+      </div>`;
+  }
+
+  function openPreview(fromPop = false) {
+    if (budget || sheet.classList.contains('open')) return;
+    budget = { month: nextMonth(), baseline: localCopy };
+    $('.app').inert = $('.tabbar').inert = $('.fab').inert = true;
+    $('#budget').hidden = false;
+    $('#budget').scrollTop = 0;
+    renderPreview();
+    checkBudget();
+    $('[data-act="preview-close"]').focus({ preventScroll: true });
+    if (!native && !fromPop) history.pushState({ budget: 1, session: bootAt }, '');
+  }
+
+  function closePreview(fromPop = false) {
+    const add = budget.add;
+    budget = null;
+    $('#budget').hidden = true;
+    $('#preview').innerHTML = '';
+    $('.app').inert = $('.tabbar').inert = $('.fab').inert = false;
+    $('[data-act="preview"]')?.focus({ preventScroll: true });
+    if (!native && !fromPop && history.state?.budget) history.back();
+    if (add) handleLink('nest://add');
+  }
+
+  function budgetScope(it, month) {
+    const now = thisMonth();
+    const later = it.hist.find(h => h.from > month && (!it.until || h.from <= it.until));
+    const label = k => k.slice(0, 4) === month.slice(0, 4) ? mName(k) : monthLabel(k);
+    const current = activeIn(it, now) ? budgetRow(`${mName(now)} stays at`, inrX(plannedFor(it, now))) : budgetRow('Starts in', monthLabel(month));
+    const end = later ? budgetRow(`${label(later.from)} stays at`, inrX(plannedFor(it, later.from)))
+      : it.until ? budgetRow('Last month', label(it.until)) : '<div><dt>Continues until you change it</dt></div>';
+    const fixed = it.fhist.find(h => h.from > month && (!it.until || h.from <= it.until) && fixedFor(it, h.from));
+    return current + end + (fixed ? budgetRow('Becomes a fixed cost', label(fixed.from)) : '');
+  }
+
+  function editBudget(id, fromPop = false) {
+    if (!budget || budget.item || !checkBudget()) return;
+    const { month } = budget;
+    const mm = monthMoney(month);
+    const it = mm.st.items.find(x => x.id === id && !x.fixed);
+    if (!it || S.items.filter(x => x.id === id).length !== 1) {
+      toast('Could not identify this cost. Check your plan.'); return;
+    }
+    budget.item = it;
+    budget.before = mm.left;
+    budget.lastId = id;
+    $('#preview').inert = true;
+    $(`[data-act="budget-edit"][data-id="${id}"]`)?.classList.add('selected');
+    const editor = $('#budgetEditor');
+    editor.innerHTML = `<div class="budget-scrim" data-act="budget-cancel"></div>
+      <section class="budget-panel">
+        <div class="budget-grab"><span class="handle" aria-hidden="true"></span>
+          <span class="eyebrow">${monthLabel(month)} · Draft</span>
+          <h2 id="budgetTitle">${esc(it.name)}</h2>
+        </div>
+        <label for="budgetAmount">Monthly budget · currently ${inrX(it.planned)}</label>
+        <div class="budget-field"><span aria-hidden="true">₹</span>
+          <input type="text" inputmode="decimal" autocomplete="off" id="budgetAmount" aria-label="${esc(it.name)} monthly budget in rupees from ${monthLabel(month)}" aria-describedby="budgetScope budgetError"></div>
+        <dl id="budgetScope" class="budget-rows">${budgetScope(it, month)}</dl>
+        <div id="budgetImpact" role="status" aria-atomic="true"></div>
+        <p id="budgetError" role="alert" class="over-t"></p>
+        <div class="budget-actions">
+          <button class="secondary" data-act="budget-cancel">Cancel</button>
+          <button class="primary save" id="budgetSave" data-act="budget-save">Save from ${mName(month)}</button>
+        </div>
+      </section>`;
+    editor.hidden = false;
+    editor.style.setProperty('--drag', '0px');
+    swipeToClose($('.budget-grab'), editor, () => closeBudgetEditor());
+    const input = $('#budgetAmount');
+    input.value = String(it.planned);
+    updateBudget(input);
+    positionBudget();
+    if (!native && !fromPop) history.pushState({ budget: 2, session: bootAt }, '');
+    input.focus({ preventScroll: true });
+    input.select();
+  }
+
+  function closeBudgetEditor(fromPop = false) {
+    const id = budget.item.id;
+    budget.item = null;
+    $('#budgetEditor').hidden = true;
+    $('#budgetEditor').innerHTML = '';
+    $('#preview').inert = false;
+    const row = $(`[data-act="budget-edit"][data-id="${id}"]`);
+    row?.classList.remove('selected');
+    row?.focus();
+    if (!native && !fromPop && history.state?.budget === 2) history.back();
+    checkBudget();
+  }
+
+  // Unlike the ordinary Plan field, an empty or partially typed number cannot
+  // mean zero. Accept ungrouped digits and Indian or western thousands groups.
+  function budgetAmount(text) {
+    const raw = text.trim().replace(/^₹\s*/, '');
+    if (!/^(?:\d+|\d{1,2}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw)) return null;
+    const n = Number(raw.replace(/,/g, ''));
+    return n <= 1e10 ? r2(n) : null;
+  }
+
+  function updateBudget(input) {
+    const { item, month, before } = budget;
+    const amount = budgetAmount(input.value);
+    const bad = amount === null;
+    $('#budgetSave').disabled = bad || amount === item.planned || !!budget.stale;
+    input.setAttribute('aria-invalid', String(bad));
+    if (budget.stale) return;
+    $('#budgetError').textContent = bad ? (input.value.trim() ? 'Enter a valid amount with up to two decimal places.' : 'Enter an amount, or 0 for no budget.') : '';
+    const impact = $('#budgetImpact');
+    impact.hidden = bad;
+    if (bad) return;
+    const after = monthMoney(month, { month, id: item.id, amount });
+    const delta = (Math.round(after.left * 100) - Math.round(before * 100)) / 100;
+    const spent = after.st.by[item.id] || 0;
+    impact.innerHTML = `Left at the end of ${mName(month)}
+      <div class="budget-change"><span>${balanceText(r2(before))}</span><span aria-hidden="true">→</span>
+        <strong class="${after.left < 0 ? 'over-t' : ''}">${balanceText(r2(after.left))}</strong></div>
+      <b>${delta ? `${inrX(Math.abs(delta))} ${delta < 0 ? 'less' : 'more'} than planned` : 'No change to money left'}</b>
+      ${spent ? `<p>${inrX(spent)} already spent on ${esc(item.name)}.</p>` : ''}`;
+  }
+
+  // Check the actual saved content too. A storage event from another tab can
+  // arrive after a tap, and two saves can share the same millisecond.
+  function budgetProblem(month, baseline) {
+    if (month !== nextMonth()) return 'The month changed. Close the preview and check your plan.';
+    if (!nativeReady) return readingPhone ? 'Still checking the copy on this phone. Try again in a moment.'
+      : 'Could not check the copy on this phone. Try again.';
+    try {
+      if (localCopy !== baseline || localStorage.getItem(KEY) !== baseline) {
+        return 'Your plan changed. Review the latest amounts before editing.';
+      }
+    } catch (e) { return 'Could not read your saved plan. Try again.'; }
+    return '';
+  }
+
+  function checkBudget() {
+    if (!budget) return false;
+    const reason = budgetProblem(budget.month, budget.baseline);
+    budget.stale = !!reason;
+    const notice = $('#budgetNotice');
+    notice.hidden = !reason;
+    if (reason) {
+      notice.innerHTML = reason + (budget.month === nextMonth() ? ' <button class="link" data-act="budget-review">Review plan</button>' : '');
+      if (budget.item) {
+        $('#budgetError').textContent = reason;
+        $('#budgetSave').disabled = true;
+        $('#budgetImpact').hidden = true;
+      }
+    } else if (budget.item) updateBudget($('#budgetAmount'));
+    return !reason;
+  }
+
+  function reviewBudget() {
+    if (!budget || budget.item || budget.month !== nextMonth()) return;
+    if (!nativeReady) { reconcile(); return; }
+    // Re-read only on explicit request. Never replace an unreadable copy with defaults.
+    try {
+      const raw = localStorage.getItem(KEY);
+      const data = JSON.parse(raw);
+      if (!valid(data)) throw new Error();
+      S = normalize(migrate(data));
+      localCopy = raw;
+    } catch (e) { toast('Could not read the latest plan.'); return; }
+    undoStack.length = 0;
+    undoFn = null;
+    $('#toast').classList.remove('show');
+    budget.baseline = localCopy;
+    render();
+    renderPreview();
+    checkBudget();
+    $('[data-act="preview-close"]').focus();
+  }
+
+  // Stage the new history without changing the live model. Only a successful
+  // write can replace the current state, trigger a mirror or be undone.
+  function commitBudget(it, hist) {
+    const items = S.items.map(x => x === it ? { ...it, hist } : x);
+    const candidate = { ...S, items, savedAt: Date.now() };
+    if (!persistLocal(candidate)) return false;
+    S = candidate;
+    undoStack.length = 0;
+    mirror();
+    render();
+    lockUntil = 0;
+    if (budget) {
+      budget.baseline = localCopy;
+      renderPreview();
+    }
+    return true;
+  }
+
+  function saveBudget() {
+    if (!budget?.item || !checkBudget()) return;
+    const { month, item } = budget;
+    const amount = budgetAmount($('#budgetAmount').value);
+    if (amount === null || amount === item.planned) return;
+    const it = itemOf(item.id);
+    if (!it || !activeIn(it, month) || fixedFor(it, month)) return;
+    const hist = writeHistory(it.hist, month, 'amount', amount, historyStart(it, it.hist, month));
+    if (!commitBudget(it, hist)) {
+      $('#budgetError').textContent = 'Could not save on this device. Free up space and try again.';
+      return;
+    }
+    const saved = budget.baseline;
+    closeBudgetEditor();
+    haptic();
+    toast(`${it.name} saved from ${mName(month)}`, true, () => {
+      if (budgetProblem(month, saved)) { toast('Your plan changed. Review it before editing.'); return; }
+      if (!commitBudget(itemOf(it.id), it.hist)) { toast('Could not undo on this device.'); return; }
+      if (budget) $(`[data-act="budget-edit"][data-id="${it.id}"]`)?.focus();
+    });
   }
 
   /* ================= side (desktop) ================= */
@@ -1593,7 +1865,21 @@
     sheetOpener = null;
     if (!fromPop && history.state && history.state.sheet) { closingPop = true; history.back(); }
   }
-  window.addEventListener('popstate', () => { if (closingPop) { closingPop = false; return; } closeSheet(true); });
+  window.addEventListener('popstate', e => {
+    if (closingPop) { closingPop = false; return; }
+    if (budget && location.hash === '#add') return;
+    if (sheet.classList.contains('open')) { closeSheet(true); return; }
+    const layer = e.state?.session === bootAt && e.state.budget;
+    if (budget?.item && layer !== 2) closeBudgetEditor(true);
+    if (budget && !layer) closePreview(true);
+    else if (!budget && layer) openPreview(true);
+    // Forward can only reopen an eligible line from saved data. Skip the
+    // orphaned editor entry if the original preview was already discarded.
+    if (layer === 2 && budget && !budget.item) {
+      if (budget.lastId) editBudget(budget.lastId, true);
+      if (!budget.item) history.back();
+    }
+  });
 
   $('#sheetForm').addEventListener('submit', e => {
     e.preventDefault();
@@ -1626,27 +1912,27 @@
     showUndo(existing ? 'Spend updated' : tapped ? (sameDay ? `${itemName(itemId)} is already paid on ${shortDate(date)}` : `${itemName(itemId)} payment moved to ${shortDate(date)}`) : `${inrX(amount)} added to ${itemName(itemId)}${leftNow === null ? '' : leftNow >= 0 ? `. ${inr(leftNow)} left` : `. ${inr(-leftNow)} over`}`, true);
   });
 
-  // Swipe the sheet down to close it
-  (() => {
-    const grab = $('#sheetGrab');
+  // Both phone sheets support the same drag gesture.
+  function swipeToClose(grab, surface, close) {
     let y0 = null, dy = 0;
     grab.addEventListener('pointerdown', e => {
-      if (e.target.closest('button')) return;
-      y0 = e.clientY; dy = 0; sheet.classList.add('dragging'); grab.setPointerCapture(e.pointerId);
+      if (e.target.closest('button') || (surface !== sheet && wide)) return;
+      y0 = e.clientY; dy = 0; surface.classList.add('dragging'); grab.setPointerCapture(e.pointerId);
     });
     grab.addEventListener('pointermove', e => {
       if (y0 === null) return;
       dy = Math.max(0, e.clientY - y0);
-      sheet.style.setProperty('--drag', dy + 'px');
+      surface.style.setProperty('--drag', dy + 'px');
     });
     const end = () => {
       if (y0 === null) return;
-      y0 = null; sheet.classList.remove('dragging');
-      if (dy > 90) closeSheet(); else sheet.style.setProperty('--drag', '0px');
+      y0 = null; surface.classList.remove('dragging');
+      if (dy > 90) close(); else surface.style.setProperty('--drag', '0px');
     };
     grab.addEventListener('pointerup', end);
     grab.addEventListener('pointercancel', end);
-  })();
+  }
+  swipeToClose($('#sheetGrab'), sheet, closeSheet);
 
   $('#fDate').addEventListener('change', e => {
     const v = e.target.value;
@@ -1726,6 +2012,12 @@
   };
 
   const actions = {
+    preview: () => openPreview(),
+    'preview-close': () => closePreview(),
+    'budget-edit': t => editBudget(t.dataset.id),
+    'budget-cancel': () => closeBudgetEditor(),
+    'budget-save': saveBudget,
+    'budget-review': reviewBudget,
     nav: t => go(t.dataset.view),
     'hero-tip': () => { heroTip = !heroTip; haptic(); const p = $('#heroTip'), h = $('.hero-head'); if (p) p.hidden = !heroTip; if (h) h.setAttribute('aria-expanded', String(heroTip)); },
     'open-lent': () => { haptic(); openLent(); },
@@ -1991,7 +2283,7 @@
       if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again to erase all'; setTimeout(() => { t.dataset.armed = ''; t.textContent = 'Start over'; }, 6000); return; }
       snapshot().finally(() => withUndo('Started over', () => { S = defaults(); goalId = null; try { localStorage.removeItem(KEY + '.unreadable'); } catch (e) { /* ignore */ } }));
     },
-    undo: () => { if (undoFn) { const f = undoFn; undoFn = null; f(); $('#toast').classList.remove('show'); haptic(); } },
+    undo: () => { if (undoFn && !budget?.item) { const f = undoFn; undoFn = null; $('#toast').classList.remove('show'); f(); haptic(); } },
   };
 
   document.addEventListener('click', e => {
@@ -2008,6 +2300,7 @@
   const LIMITS = { price: [0, 1e12], downPct: [0, 100], feesPct: [0, 100], rate: [0, 50], years: [0, 40], start: [0, 1e12], monthly: [0, 1e10] };
   document.addEventListener('input', e => {
     const el = e.target, d = el.dataset;
+    if (el.id === 'budgetAmount') { if (budget?.item) updateBudget(el); return; }
     if (el.id === 'actSearch') {
       searchQ = el.value;
       const clr = $('#actClear'); if (clr) clr.hidden = !searchQ;
@@ -2073,6 +2366,24 @@
   // Physical keyboard for the amount pad, Activity search, and interactive SVG charts
   document.addEventListener('keydown', e => {
     const ae = document.activeElement;
+    if (budget) {
+      if (e.isComposing) return;
+      if (e.key === 'Tab') {
+        const root = budget.item ? $('#budgetEditor') : $('#preview');
+        const controls = $$('button:enabled, input:enabled', root);
+        const first = controls[0];
+        const last = (!budget.item && $('#toast.show button')) || controls[controls.length - 1];
+        if (e.shiftKey && ae === first) { e.preventDefault(); last.focus(); }
+        if (!e.shiftKey && ae === last) { e.preventDefault(); first.focus(); }
+      }
+      if (e.key === 'Escape') { e.preventDefault(); if (budget.item) closeBudgetEditor(); else closePreview(); }
+      if (e.key === 'Enter' && ae?.id === 'budgetAmount') {
+        e.preventDefault();
+        if (native || matchMedia('(pointer: coarse)').matches) ae.blur();
+        else if (!e.repeat) saveBudget();
+      }
+      return;
+    }
     if (!sheet.classList.contains('open')) {
       if (e.key === 'Escape' && ae && ae.id === 'actSearch' && searchQ) { e.preventDefault(); actions['clear-search'](); return; }
       if (e.key === 'Enter' && ae && ae.id === 'actSearch') { e.preventDefault(); ae.blur(); return; }
@@ -2093,11 +2404,17 @@
   /* ================= Android integration ================= */
   function handleLink(url) {
     if (!url || !/^(nest:\/\/add|#add$)/.test(url)) return;
+    if (budget) { budget.add = true; return; }
     if (sheet.classList.contains('open')) return;
     view = 'home'; viewMonth = thisMonth(); render(true);
     setTimeout(() => openSheet(), 150);
   }
-  const hashLink = () => { if (location.hash === '#add') { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => handleLink('#add'), 200); } };
+  function hashLink() {
+    if (location.hash !== '#add') return;
+    if (budget && !native) { budget.add = true; history.back(); return; }
+    history.replaceState(null, '', location.pathname + location.search);
+    setTimeout(() => handleLink('#add'), 200);
+  }
   hashLink();
   window.addEventListener('hashchange', hashLink);
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -2106,6 +2423,7 @@
     const App = Cap.Plugins.App;
     const typing = () => document.querySelector('.due-input:not([data-closed])');
     App.addListener('backButton', () => {
+      if (budget) { if (budget.item) closeBudgetEditor(); else closePreview(); return; }
       const open = typing();
       if (open) { open.blur(); commitDue(open); return; }
       if (document.body.classList.contains('touring')) endTour();
@@ -2120,11 +2438,26 @@
     });
     App.addListener('appUrlOpen', e => handleLink(e && e.url));
     App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
-    App.addListener('resume', () => { const rolled = rollMonth(); if (rolled || (drawnOn !== todayISO() && !sheet.classList.contains('open'))) render(); else if (view === 'plan') loadBackupStatus(); if (!nativeReady) reconcile(); else autoBackup(); });
+    App.addListener('resume', () => {
+      const rolled = rollMonth();
+      if (rolled || (drawnOn !== todayISO() && !sheet.classList.contains('open'))) render();
+      else if (view === 'plan') loadBackupStatus();
+      if (!nativeReady) reconcile(); else autoBackup();
+      if (budget) checkBudget();
+    });
     App.addListener('pause', () => { commitDue(typing()); lastFlush = Date.now(); mirror(); });
   }
 
   let wide = matchMedia('(min-width: 960px)').matches;
+  // Some keyboards shrink only the visual viewport, leaving fixed actions under the keys.
+  const viewport = window.visualViewport;
+  function positionBudget() {
+    if (!budget?.item) return;
+    const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+    $('#budgetEditor').style.setProperty('--budget-inset', inset + 'px');
+  }
+  viewport?.addEventListener('resize', positionBudget);
+  viewport?.addEventListener('scroll', positionBudget);
   window.addEventListener('resize', () => { const w = matchMedia('(min-width: 960px)').matches; if (w !== wide) { wide = w; renderSide(); } });
 
   // When a number field loses focus, show the value actually kept (limits may have applied).
@@ -2207,8 +2540,15 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && Date.now() - lastFlush > 1500) mirror();
     if (!document.hidden && rollMonth()) render();
+    if (!document.hidden && budget) checkBudget();
   });
-  setInterval(() => { if (!document.hidden && !sheet.classList.contains('open') && !document.querySelector('.due-input') && thisMonth() !== seenMonth) { rollMonth(); render(); } }, 20000);
+  window.addEventListener('storage', e => { if (budget && (!e.key || e.key === KEY)) checkBudget(); });
+  setInterval(() => {
+    if (!document.hidden && !sheet.classList.contains('open') && !document.querySelector('.due-input') && rollMonth()) {
+      render();
+      if (budget) checkBudget();
+    }
+  }, 20000);
   // The page shrinks when the on-screen keyboard opens; give that space to the content.
   let fullH = window.innerHeight, fullW = window.innerWidth;
   window.addEventListener('resize', () => {
@@ -2233,7 +2573,7 @@
     document.addEventListener('touchcancel', settle, { passive: true });
     document.addEventListener('touchstart', e => {
       x0 = null;
-      if (e.touches.length !== 1 || sheet.classList.contains('open') || view === 'lent') return;
+      if (budget || e.touches.length !== 1 || sheet.classList.contains('open') || view === 'lent') return;
       const t = e.touches[0];
       if (t.clientX < 28 || t.clientX > window.innerWidth - 28) return;   // leave the edges to Android's back gesture
       if (blocked(e.target)) return;
@@ -2270,13 +2610,15 @@
     }).catch(() => {});
   }
   // Compare with the phone's own copy before anything is written to it, and keep whichever is newer.
-  // If reading the phone copy fails while local data is missing, nothing is written to it this session.
+  // Review and resume can retry a failed read. Never let a second read started
+  // during recovery finish after a new save and replace it with an old copy.
+  let readingPhone = false;
   async function reconcile() {
-    if (!NB || nativeReady) return;
-    let read = false;
+    if (!NB || nativeReady || readingPhone) return;
+    readingPhone = true;
+    if (budget) checkBudget();
     try {
       const r = await NB.loadState();
-      read = true;
       let n = null;
       if (r && r.json) { try { n = JSON.parse(r.json); } catch (e) { n = null; } }
       if (n && valid(n)) {
@@ -2290,9 +2632,12 @@
           if (bootFellBack && [n.entries, n.items, n.sources, n.goals, n.invest, n.loans].some(x => x.length)) toast('Your data was restored from the copy on this phone');
         }
       }
-    } catch (e) { read = false; }
-    if (!read && bootFellBack) return;   // try again next time the app comes back
-    nativeReady = true;
+      nativeReady = true;
+    } catch (e) { return; }   // don't mirror until the phone copy has been checked
+    finally {
+      readingPhone = false;
+      if (budget) checkBudget();
+    }
     if (!fellBack) mirror();
     autoBackup();
   }
