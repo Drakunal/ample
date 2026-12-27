@@ -288,6 +288,7 @@ test('a late Android copy must be reviewed before scheduling against it', async 
   app.tap(editFood);
   assert.equal(app.get('#budgetAmount').value, '1100');
   app.draft(1200);
+  assert.equal(app.compareBudgetGoals().status, 'ready');
   assert.deepEqual(mirrors, [phone]);
   app.tap(save);
   assert.deepEqual(mirrors[1], app.saved());

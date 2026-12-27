@@ -3,7 +3,17 @@ const { join } = require('node:path');
 const { Script } = require('node:vm');
 
 // Boot the same script the browser and Android use, with a fresh local backup for each case.
-const app = new Script(readFileSync(join(__dirname, '../www/app.js'), 'utf8'), { filename: 'app.js' });
+// Inspect the internal comparison in the test VM only. The shipped app has no
+// global access to the plan and no need to run a forecast on every keypress.
+const source = readFileSync(join(__dirname, '../www/app.js'), 'utf8');
+const app = new Script(source.replace(/\}\)\(\);\s*$/, `
+  window.compareBudgetGoals = () => compareBudgetGoals();
+  window.goalEstimates = () => {
+    const forecast = goalForecasts();
+    return S.goals.map(g => ({ id: g.id, target: g.by, ...goalEstimate(forecast.forGoal(g)) }));
+  };
+  window.plan = () => S;
+})();`), { filename: 'app.js' });
 const noop = () => {};
 
 function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup) {
@@ -86,6 +96,9 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup) {
     input({ target: budgetAmount });
   }
   return {
+    compareBudgetGoals: () => structuredClone(window.compareBudgetGoals()),
+    goalEstimates: () => structuredClone(window.goalEstimates()),
+    plan: () => structuredClone(window.plan()),
     main, tap, projection, setReturn, edit, select, blur, resume, chips, saved: () => JSON.parse(backup),
     storage, draft, blurDraft: () => focusout({ target: budgetAmount }), get: document.querySelector
   };
