@@ -293,10 +293,18 @@
   function setSrcAmount(x, amount) { x.hist = writeHistory(x.hist, thisMonth(), 'amount', amount, x.from); }
   // Budget lines change from a month on: past months keep the amounts they had.
   // A line counts from its start month, or from its earliest spend if that came first.
-  const startOf = it => { let f = it.from || '0000-00'; for (const e of S.entries) if (e.itemId === it.id && e.date.slice(0, 7) < f) f = e.date.slice(0, 7); return f; };
+  function startOf(it, firstSpend) {
+    let from = it.from || '0000-00';
+    if (firstSpend) {
+      const first = firstSpend.get(it.id);
+      return first && first < from ? first : from;
+    }
+    for (const e of S.entries) if (e.itemId === it.id && e.date.slice(0, 7) < from) from = e.date.slice(0, 7);
+    return from;
+  }
   // Only a change at or before the first row needs to check for backdated spends.
   const historyStart = (it, rows, month) => rows[0]?.from >= month ? startOf(it) : it.from;
-  const activeIn = (it, k) => startOf(it) <= k && (!it.until || k <= it.until);
+  const activeIn = (it, k, from = startOf(it)) => from <= k && (!it.until || k <= it.until);
   const fixedFor = (it, k) => { const h = it.fhist && it.fhist.length ? it.fhist : [{ from: '0000-00', fixed: it.fixed }]; let f = h[0].fixed; for (const r of h) if (r.from <= k) f = r.fixed; return f; };
   function setFixed(it, fixed, month) {
     it.fhist = writeHistory(it.fhist, month, 'fixed', fixed, historyStart(it, it.fhist, month));
@@ -392,7 +400,7 @@
     });
   }
 
-  function forecastFunds() {
+  function forecastHoldings() {
     // Valuations use the transaction timestamp. Payment credit always belongs
     // to the assigned calendar month, even if the valuation already includes it.
     const payments = new Map();
@@ -402,9 +410,15 @@
       months.set(k, (months.get(k) || 0) + c.amount);
     }
     return S.invest.map(v => ({
-      v, value: invValue(v), scheduled: scheduledAmount(v),
+      v, value: invValue(v),
       paid: k => r2(payments.get(v.id)?.get(k) || 0),
     }));
+  }
+
+  // Holdings and payment totals can be shared. Each projection advances its
+  // own history cursors, even when the other one has already reached its limit.
+  function forecastFunds(holdings) {
+    return holdings.map(f => ({ ...f, scheduled: scheduledAmount(f.v) }));
   }
 
   // An overpayment in one fund never covers another fund or a later month.
@@ -421,28 +435,24 @@
 
   // The recurring plan reserves gross investments once. One-month overrides
   // and actual spending affect Home, not the recurring savings available here.
-  function plannedSavings() {
-    const firstSpend = new Map();
-    for (const e of S.entries) {
-      const k = e.date.slice(0, 7);
-      if (!firstSpend.has(e.itemId) || k < firstSpend.get(e.itemId)) firstSpend.set(e.itemId, k);
-    }
-    const costs = S.items.map(it => {
-      const first = firstSpend.get(it.id);
-      return scheduledAmount(it, first && first < it.from ? first : it.from);
-    });
+  function plannedSavings(items, firstSpend) {
+    const costs = items.map(it => scheduledAmount(it, startOf(it, firstSpend)));
     const income = S.sources.map(x => scheduledAmount(x));
     const investments = S.invest.map(v => scheduledAmount(v));
     return k => sum(income, amount => amount(k)) - sum(costs, amount => amount(k)) - sum(investments, amount => amount(k));
   }
 
-  // One snapshot per render. Only an actually funded goal releases its share.
-  // Compute each month's shared surplus once, as far ahead as the goals need.
-  function goalForecasts() {
-    const now = thisMonth(), savings = plannedSavings();
+  // A variable cost edit cannot change opening balances or allocation groups.
+  // Only an actually funded goal releases its share.
+  function goalInputs() {
+    const firstSpend = new Map();
+    for (const e of S.entries) {
+      const k = e.date.slice(0, 7);
+      if (!firstSpend.has(e.itemId) || k < firstSpend.get(e.itemId)) firstSpend.set(e.itemId, k);
+    }
     const links = new Map(S.goals.map(g => [g.id, []]));
-    for (const f of forecastFunds()) links.get(f.v.goalId)?.push(f);
-    const automatic = new Set(), results = new Map(), shares = [];
+    for (const f of forecastHoldings()) links.get(f.v.goalId)?.push(f);
+    const automatic = new Set();
     let allocated = 0;
     for (const g of S.goals) {
       const funds = links.get(g.id);
@@ -451,16 +461,30 @@
       if (g.monthly > 0) allocated += g.monthly;
       else if (!funds.some(f => hasScheduledAmount(f.v))) automatic.add(g);
     }
-    const avail = Math.max(savings(now), 0);
+    return { firstSpend, links, automatic, allocated };
+  }
+
+  const FORECAST_MONTHS = 1200;
+  function goalForecasts(now = thisMonth(), items = S.items, inputs = goalInputs()) {
+    const { firstSpend, links, automatic, allocated } = inputs;
+    const savings = plannedSavings(items, firstSpend);
+    const results = new Map(), balances = [];
+    // Also used for commitments when there are no automatic goals.
+    function available(month, offset) {
+      if (balances[offset] === undefined) balances[offset] = Math.max(savings(month), 0);
+      return balances[offset];
+    }
     function share(month, offset) {
-      if (shares[offset] === undefined) shares[offset] = Math.max(savings(month) - allocated, 0) / automatic.size;
-      return shares[offset];
+      return Math.max(available(month, offset) - allocated, 0) / automatic.size;
     }
     function forGoal(g) {
-      if (!results.has(g)) results.set(g, goalMath(g, links.get(g.id), now, automatic.has(g) ? share : null, automatic.size));
+      if (!results.has(g)) {
+        const funds = forecastFunds(links.get(g.id));
+        results.set(g, goalMath(g, funds, now, automatic.has(g) ? share : null, automatic.size));
+      }
       return results.get(g);
     }
-    return { forGoal, allocated, avail };
+    return { forGoal, allocated, avail: available(now, 0), inputs, available };
   }
   // Actual average of past months' deposits, shown for information only.
   function goalAverage(g) {
@@ -480,7 +504,7 @@
     const start = mIdx(now), next = mKey(start + 1);
     const inPlain = sum(g.moves.filter(m => m.month === now), m => m.amount);
     const paidWithinTarget = inPlain + sum(funds, f => f.paid(now)) + (next <= g.by ? sum(funds, f => f.paid(next)) : 0);
-    let monthsToGo = remaining === 0 ? 0 : Infinity, basis = '';
+    let monthsToGo = remaining === 0 ? 0 : Infinity, basis = '', gapPaise = null;
     if (remaining > 0) {
       // Only linked holdings grow. A zero contribution today can still have a
       // future start, so use the entire schedule up to the existing 100-year cap.
@@ -489,7 +513,7 @@
       const mr = lr / 1200;
       let inv = linkedValue, cash = g.start + movedTotal;
       let firstCash, firstLinked, varies = false;
-      for (let i = 0; i < 1200; i++) {
+      for (let i = 0; i < FORECAST_MONTHS; i++) {
         const month = mKey(start + i);
         const linked = forecastMonth(funds, month);
         const plain = share ? share(month, i) : g.monthly;
@@ -497,7 +521,11 @@
         if (plain !== firstCash || linked.planned !== firstLinked) varies = true;
         inv = inv * (1 + mr) + linked.due;
         cash += i === 0 ? Math.max(plain - inPlain, 0) : plain;
-        if (r2(need - (inv + cash)) <= 0) { monthsToGo = i + 1; break; }
+        // Measure after the deadline month's deposits, with the same rounding
+        // as the finish check. A known gap survives even if no finish is found.
+        const shortPaise = Math.round((need - (inv + cash)) * 100);
+        if (shortPaise <= 0) { monthsToGo = i + 1; break; }
+        if (month === g.by) gapPaise = shortPaise;
       }
       if (varies) basis = share ? 'based on your scheduled plan' : 'based on your scheduled contributions';
       else if (share) basis = sharingCount > 1 ? `at an even share of what your plan leaves, ${inr(firstCash)} a month`
@@ -510,12 +538,13 @@
     const reach = remaining === 0 ? now : Number.isFinite(monthsToGo) ? addMonths(now, monthsToGo - 1) : null;
     const monthsLeft = mIdx(g.by) - mIdx(now) + 1;
     const passed = monthsLeft <= 0;
+    if (!passed && reach && reach <= g.by) gapPaise = 0;
     // Include deposits for the months being averaged so paying early doesn't lower the target.
     const needPerMonth = passed || remaining === 0 ? remaining : Math.ceil(r2(remaining + paidWithinTarget) / monthsLeft);
     const slack = Number.isFinite(monthsToGo) ? monthsLeft - monthsToGo : -Infinity;
     const P = g.loan ? Math.max(g.price - down, 0) : 0, r = g.rate / 1200, n = Math.round(g.years * 12);
     const emi = g.loan && n > 0 ? (r > 0 ? P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1) : P / n) : 0;
-    return { down, fees, need, fund, movedTotal, remaining, linkedValue, basis, monthsToGo, reach, monthsLeft, passed, needPerMonth, slack, loan: P, emi, n };
+    return { down, fees, need, fund, movedTotal, remaining, linkedValue, basis, monthsToGo, reach, monthsLeft, passed, gapPaise, needPerMonth, slack, loan: P, emi, n };
   }
   const allMoves = () => S.goals.flatMap(g => g.moves);
   const invActive = (v, k) => v.from <= k && (!v.until || k <= v.until);
@@ -1239,6 +1268,7 @@
   function closeBudgetEditor(fromPop = false) {
     const id = budget.item.id;
     budget.item = null;
+    budget.forecast = null;
     $('#budgetEditor').hidden = true;
     $('#budgetEditor').innerHTML = '';
     $('#preview').inert = false;
@@ -1281,8 +1311,8 @@
 
   // Check the actual saved content too. A storage event from another tab can
   // arrive after a tap, and two saves can share the same millisecond.
-  function budgetProblem(month, baseline) {
-    if (month !== nextMonth()) return 'The month changed. Close the preview and check your plan.';
+  function budgetProblem(month, baseline, now = thisMonth()) {
+    if (month !== addMonths(now, 1)) return 'The month changed. Close the preview and check your plan.';
     if (!nativeReady) return readingPhone ? 'Still checking the copy on this phone. Try again in a moment.'
       : 'Could not check the copy on this phone. Try again.';
     try {
@@ -1295,6 +1325,7 @@
 
   function checkBudget() {
     if (!budget) return false;
+    budget.forecast = null;
     const reason = budgetProblem(budget.month, budget.baseline);
     budget.stale = !!reason;
     const notice = $('#budgetNotice');
@@ -1331,10 +1362,75 @@
     $('[data-act="preview-close"]').focus();
   }
 
-  // Stage the new history without changing the live model. Only a successful
-  // write can replace the current state, trigger a mirror or be undone.
-  function commitBudget(it, hist) {
-    const items = S.items.map(x => x === it ? { ...it, hist } : x);
+  // Build exactly the same recurring history for comparison and Save. Work
+  // from the original item, not the display row produced by monthMoney.
+  function draftBudget() {
+    const { month, item, forecast } = budget;
+    const amount = budgetAmount($('#budgetAmount').value);
+    if (amount === null) return { status: 'invalid' };
+    const matches = S.items.filter(x => x.id === item.id);
+    if (matches.length !== 1) return { status: 'invalid' };
+    const it = matches[0];
+    const from = startOf(it, forecast?.inputs.firstSpend);
+    if (!activeIn(it, month, from) || fixedFor(it, month)) return { status: 'invalid' };
+    if (amount === plannedFor(it, month)) return { status: 'unchanged' };
+    const hist = writeHistory(it.hist, month, 'amount', amount, from);
+    return { status: 'ready', it, items: budgetItems(it, hist) };
+  }
+
+  function budgetItems(it, hist) {
+    return S.items.map(x => x === it ? { ...it, hist } : x);
+  }
+
+  function goalEstimate(m) {
+    return {
+      reachStatus: m.remaining === 0 ? 'funded' : m.reach ? 'projected' : 'beyondHorizon',
+      reach: m.reach,
+      deadlineStatus: m.passed ? 'past' : m.gapPaise === null ? 'unknown' : 'known',
+      gapPaise: m.gapPaise
+    };
+  }
+
+  // A fixed contribution stays in the goal forecast even when the plan cannot
+  // cover it. Report the first change once, capped at the total committed.
+  function commitmentChange(saved, draft, it, now) {
+    if (!saved.allocated) return null;
+    const start = mIdx(now), next = mKey(start + 1);
+    const reset = it.hist.find(h => h.from > next);
+    for (let i = 1; i < FORECAST_MONTHS; i++) {
+      const k = mKey(start + i);
+      if ((reset && k >= reset.from) || (it.until && k > it.until)) break;
+      const uncovered = f => Math.max(0, Math.round((f.allocated - f.available(k, i)) * 100));
+      const savedPaise = uncovered(saved), draftPaise = uncovered(draft);
+      if (savedPaise !== draftPaise) return { month: k, savedPaise, draftPaise };
+    }
+    return null;
+  }
+
+  // On demand only. Keep the saved forecast for this editor, never an old
+  // draft. Cash can stay unchanged even when the recurring budget moves a goal.
+  function compareBudgetGoals() {
+    if (!budget?.item) return { status: 'invalid' };
+    const now = thisMonth(), { month, baseline } = budget;
+    if (budget.stale || budgetProblem(month, baseline, now)) {
+      budget.forecast = null;
+      return { status: 'stale' };
+    }
+    const change = draftBudget();
+    if (change.status !== 'ready') return change;
+    if (!budget.forecast) budget.forecast = goalForecasts(now);
+    const saved = budget.forecast;
+    const draft = goalForecasts(now, change.items, saved.inputs);
+    const goals = S.goals.map(g => ({
+      id: g.id, target: g.by,
+      saved: goalEstimate(saved.forGoal(g)), draft: goalEstimate(draft.forGoal(g))
+    }));
+    return { status: 'ready', referenceMonth: now, editMonth: month, goals,
+      firstCommitmentChange: commitmentChange(saved, draft, change.it, now) };
+  }
+
+  // Only a successful write can replace the current state, trigger a mirror or be undone.
+  function commitBudget(items) {
     const candidate = { ...S, items, savedAt: Date.now() };
     if (!persistLocal(candidate)) return false;
     S = candidate;
@@ -1351,13 +1447,10 @@
 
   function saveBudget() {
     if (!budget?.item || !checkBudget()) return;
-    const { month, item } = budget;
-    const amount = budgetAmount($('#budgetAmount').value);
-    if (amount === null || amount === item.planned) return;
-    const it = itemOf(item.id);
-    if (!it || !activeIn(it, month) || fixedFor(it, month)) return;
-    const hist = writeHistory(it.hist, month, 'amount', amount, historyStart(it, it.hist, month));
-    if (!commitBudget(it, hist)) {
+    const { month } = budget;
+    const { status, it, items } = draftBudget();
+    if (status !== 'ready') return;
+    if (!commitBudget(items)) {
       $('#budgetError').textContent = 'Could not save on this device. Free up space and try again.';
       return;
     }
@@ -1366,7 +1459,7 @@
     haptic();
     toast(`${it.name} saved from ${mName(month)}`, true, () => {
       if (budgetProblem(month, saved)) { toast('Your plan changed. Review it before editing.'); return; }
-      if (!commitBudget(itemOf(it.id), it.hist)) { toast('Could not undo on this device.'); return; }
+      if (!commitBudget(budgetItems(itemOf(it.id), it.hist))) { toast('Could not undo on this device.'); return; }
       if (budget) $(`[data-act="budget-edit"][data-id="${it.id}"]`)?.focus();
     });
   }
@@ -1404,7 +1497,7 @@
   };
 
   function wealthTotals() {
-    const now = thisMonth(), list = forecastFunds();
+    const now = thisMonth(), list = forecastFunds(forecastHoldings());
     const total = sum(list, x => x.value);
     const { planned: monthly, count } = forecastMonth(list, now);
     const w = list.length ? (total > 0 ? sum(list, x => x.value * x.v.rate) / total : sum(S.invest, v => v.rate) / S.invest.length) : 10;

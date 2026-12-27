@@ -13,7 +13,7 @@
   <a href="../../releases/latest"><b>Download the latest APK</b></a>
 </p>
 
-https://github.com/user-attachments/assets/1e38403f-614e-4f52-a40e-9d85005c1419
+https://github.com/user-attachments/assets/3486deaf-2640-47d2-8b4f-18a8a9eb4386
 
 <p align="center">
   <img src="docs/images/screens/home.png" width="31%" alt="Home, showing what is left at month end, a bar of where the money goes, and fixed costs">
@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/1e38403f-614e-4f52-a40e-9d85005c1419
 </p>
 <p align="center">
   <img src="docs/images/screens/insights.png" width="31%" alt="Insights, with highlights and a spending pace chart">
-  <img src="docs/images/screens/wealth.png" width="31%" alt="Wealth, showing investments and how long the emergency fund lasts">
+  <img src="docs/images/screens/wealth.png" width="31%" alt="Wealth, showing current holdings, the amount planned this month and emergency fund coverage">
   <img src="docs/images/screens/goal.png" width="31%" alt="A goal, with progress, the expected date and the monthly amount needed">
 </p>
 <p align="center"><sub>The video and screenshots use sample data.</sub></p>
@@ -30,11 +30,11 @@ https://github.com/user-attachments/assets/1e38403f-614e-4f52-a40e-9d85005c1419
 ## Features
 
 - **Know what's left.** Home shows what will still be in your account at month end, after spending, bills and investments.
-- **Log a spend in seconds.** Type the amount, pick a category, done. There's also a home screen shortcut and a Quick Settings tile.
+- **Log a spend in seconds.** Type the amount and pick a category. Tap **Undo** while the confirmation is visible. You can also start from a home screen shortcut or Quick Settings tile.
 - **Mark bills paid with one tap.** Change or skip a fixed cost for a single month without touching your plan.
-- **Plan each month.** Set your income, fixed costs, variable costs and investments from this month on. Preview next month and see how changing a variable cost affects what’s left before you save. The new amount starts next month and lasts until the next scheduled change.
-- **Save toward goals.** Link investments to a house, a car or a trip, and see when you'll get there.
-- **See your patterns.** Spending pace, categories, monthly trends and a 10-year projection of your investments.
+- **Plan each month.** Set your income, costs and investments from this month on. Preview next month to see how changing a variable cost affects what's left before you save. The new amount starts next month and lasts until the next scheduled change or the cost ends.
+- **Save toward goals.** Link investments or use your monthly surplus to save for a house, a car or a trip. When you save a budget change, **Goals** updates your estimated finish date. Your target date stays the same.
+- **See your patterns.** Compare spending by category and month, and check your pace. In **Insights → Wealth**, see what you plan to invest this month and how your scheduled contributions could grow over 1 to 30 years.
 - **Track money you lend.** Record who owes you, and put full or partial repayments back wherever you like.
 - **Light and dark themes** that follow your phone.
 
@@ -51,7 +51,9 @@ To hear about new versions, add `https://github.com/Drakunal/ample` to [Obtainiu
 
 ## Privacy and backups
 
-Everything is stored on your phone, and Ample itself uploads nothing. If you have Google's phone backup turned on, Android may include Ample's data in it, as it does for other apps. It backs itself up about twice a day to `Documents/Ample`, keeping the latest 30 backups plus the first of each month. You can restore any of them from **Plan > Backup**.
+Everything is stored on your phone, and Ample itself uploads nothing. If you have Google's phone backup turned on, Android may include Ample's data in it, as it does for other apps.
+
+Ample schedules an automatic backup check about every 12 hours. If nothing has changed and the last file is still there, it skips the duplicate. Ample keeps the latest 30 backups plus the first of each month in `Documents/Ample`. Restore a copy from **Plan → Backup**.
 
 Keep a separate backup before moving to an older version. Versions before [scheduled changes were protected](https://github.com/Drakunal/ample/pull/5) can drop next month’s amounts when you edit this month’s plan.
 
