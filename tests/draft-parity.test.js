@@ -10,6 +10,29 @@ const trips = [
   { id: 'two', name: 'Trip', kind: 'trip', price: 6650.01, by: mar }
 ];
 
+function checkPreview(app, before, draft) {
+  const changed = draft.filter((g, i) => g.gapPaise !== before[i].gapPaise || g.reach !== before[i].reach);
+  const panel = app.get('#budgetGoals');
+  assert.equal(panel.hidden, !changed.length);
+  if (!changed.length) return;
+  // These goals have the same name but different targets. Match each row by
+  // target so a priority change cannot silently swap their dates or amounts.
+  const text = panel.innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const rows = text.split('Target ').slice(1);
+  assert.equal(rows.length, changed.length, text);
+  const date = month => new Date(month + '-01T12:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  for (const g of changed) {
+    const row = rows.find(s => s.startsWith(date(g.target)));
+    const saved = before.find(s => s.id === g.id);
+    assert.ok(row?.includes('Saved estimate ' + date(saved.reach)), text);
+    assert.ok(row.includes('Draft estimate ' + date(g.reach)), text);
+    if (g.gapPaise) {
+      const rupees = (g.gapPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: g.gapPaise % 100 ? 2 : 0 });
+      assert.ok(row.match(/₹[\d,]+(?:\.\d+)?/g)?.includes('₹' + rupees), text);
+    }
+  }
+}
+
 // A separate monthly ledger in paise. Salary less the fund and bus, before Food.
 // Every fixture finishes by June. The split stays the same after the first finish.
 function estimates(goals, { from, until, reset }, january) {
@@ -54,12 +77,14 @@ for (const [label, schedule] of [
         app.tap({ act: 'preview' });
         app.tap({ act: 'budget-edit', id: 'food' });
         app.draft(amount);
+        app.advance(200);
         const comparison = app.compareBudgetGoals();
         assert.equal(comparison.status, 'ready');
         const saved = comparison.goals.map(({ id, target, saved }) => ({ id, target, ...saved }));
         const draft = comparison.goals.map(({ id, target, draft }) => ({ id, target, ...draft }));
         assert.deepEqual(saved, before);
         assert.deepEqual(draft, estimates(goals, schedule, amount));
+        checkPreview(app, before, draft);
         assert.equal(app.storage.writes, 0);
         app.tap({ act: 'budget-save' });
         assert.equal(app.storage.writes, 1);

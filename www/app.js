@@ -954,9 +954,12 @@
     const total = sum(S.goals, x => forecast.forGoal(x).fund);
     const cards = S.goals.map(x => {
       const m = forecast.forGoal(x);
+      const dates = !x.price ? 'Set a target amount' : !m.remaining ? 'Fully saved'
+        : `Target ${monthShort(x.by)} · ${m.reach ? 'Expected ' + monthShort(m.reach) : 'No finish date yet'}`;
       return `<button class="gcard" data-act="open-goal" data-gid="${x.id}">
-        <span class="gname"><b>${esc(x.name)}</b><small>${esc(kindLabel(x.kind))}${m.remaining === 0 ? ', reached' : m.reach ? `, by ${monthShort(m.reach)}` : ''}</small></span>
+        <span class="gname"><b>${esc(x.name)}</b><small>${esc(kindLabel(x.kind))}</small></span>
         <span class="gamt">${big(m.fund)}<small>of ${big(m.need)}</small></span>
+        <span class="goal-dates">${dates}</span>
         <span class="meter ${m.fund <= 0 ? 'zero' : ''}"><i style="--w:${Math.min(pct(m.fund, m.need), 100)}%"></i></span>
       </button>`;
     }).join('');
@@ -1243,10 +1246,12 @@
           <h2 id="budgetTitle">${esc(it.name)}</h2>
         </div>
         <label for="budgetAmount">Monthly budget · currently ${inrX(it.planned)}</label>
-        <div class="budget-field"><span aria-hidden="true">₹</span>
+        <div class="budget-field"><span id="budgetPrefix" aria-hidden="true">₹</span>
           <input type="text" inputmode="decimal" autocomplete="off" id="budgetAmount" aria-label="${esc(it.name)} monthly budget in rupees from ${monthLabel(month)}" aria-describedby="budgetScope budgetError"></div>
         <dl id="budgetScope" class="budget-rows">${budgetScope(it, month)}</dl>
         <div id="budgetImpact" role="status" aria-atomic="true"></div>
+        <section id="budgetGoals" aria-label="Effect on your goals" hidden></section>
+        <div id="budgetGoalStatus" class="sr" role="status" aria-live="polite" aria-atomic="true"></div>
         <p id="budgetError" role="alert" class="over-t"></p>
         <div class="budget-actions">
           <button class="secondary" data-act="budget-cancel">Cancel</button>
@@ -1267,6 +1272,7 @@
 
   function closeBudgetEditor(fromPop = false) {
     const id = budget.item.id;
+    clearBudgetGoals();
     budget.item = null;
     budget.forecast = null;
     $('#budgetEditor').hidden = true;
@@ -1289,7 +1295,10 @@
   }
 
   function updateBudget(input) {
+    clearBudgetGoals();
     const { item, month, before } = budget;
+    // Pasted amounts may already include the currency symbol.
+    $('#budgetPrefix').hidden = input.value.trimStart().startsWith('₹');
     const amount = budgetAmount(input.value);
     const bad = amount === null;
     $('#budgetSave').disabled = bad || amount === item.planned || !!budget.stale;
@@ -1302,11 +1311,13 @@
     const after = monthMoney(month, { month, id: item.id, amount });
     const delta = (Math.round(after.left * 100) - Math.round(before * 100)) / 100;
     const spent = after.st.by[item.id] || 0;
-    impact.innerHTML = `Left at the end of ${mName(month)}
+    impact.innerHTML = `<span>Left <span class="cash-prefix">at the end of </span><span class="cash-short">in </span>${mName(month)}</span>
       <div class="budget-change"><span>${balanceText(r2(before))}</span><span aria-hidden="true">→</span>
         <strong class="${after.left < 0 ? 'over-t' : ''}">${balanceText(r2(after.left))}</strong></div>
       <b>${delta ? `${inrX(Math.abs(delta))} ${delta < 0 ? 'less' : 'more'} than planned` : 'No change to money left'}</b>
       ${spent ? `<p>${inrX(spent)} already spent on ${esc(item.name)}.</p>` : ''}`;
+    // Recorded spending can mask a change to the recurring plan.
+    if (S.goals.length && amount !== item.planned) scheduleBudgetGoals(spent, r2(amount - item.planned));
   }
 
   // Check the actual saved content too. A storage event from another tab can
@@ -1325,6 +1336,7 @@
 
   function checkBudget() {
     if (!budget) return false;
+    const wasStale = budget.stale;
     budget.forecast = null;
     const reason = budgetProblem(budget.month, budget.baseline);
     budget.stale = !!reason;
@@ -1333,11 +1345,12 @@
     if (reason) {
       notice.innerHTML = reason + (budget.month === nextMonth() ? ' <button class="link" data-act="budget-review">Review plan</button>' : '');
       if (budget.item) {
+        clearBudgetGoals();
         $('#budgetError').textContent = reason;
         $('#budgetSave').disabled = true;
         $('#budgetImpact').hidden = true;
       }
-    } else if (budget.item) updateBudget($('#budgetAmount'));
+    } else if (wasStale && budget.item) updateBudget($('#budgetAmount'));
     return !reason;
   }
 
@@ -1429,6 +1442,114 @@
       firstCommitmentChange: commitmentChange(saved, draft, change.it, now) };
   }
 
+  // A finish month can stay the same even as the shortfall grows. Compare
+  // exact paise, keeping unknown and past deadlines distinct from a zero gap.
+  function budgetGoalChange({ target, saved, draft }, goal, month) {
+    if (!goal.price || draft.reachStatus === 'funded') return null;
+    const before = saved.gapPaise, after = draft.gapPaise;
+    if (saved.reach === draft.reach && before === after && saved.deadlineStatus === draft.deadlineStatus) return null;
+    const change = before !== null && after !== null ? after - before : 0;
+    const shift = saved.reach && draft.reach ? mIdx(draft.reach) - mIdx(saved.reach) : 0;
+    const missed = before === 0 && change > 0;
+    const lost = saved.reach && !draft.reach;
+    const priority = missed ? 0 : lost ? 1 : change > 0 ? 2 : shift > 0 ? 3 : 4;
+    const restored = after === 0 && change < 0;
+    const label = restored ? 'Back on track' : shift ? `${dur(Math.abs(shift))} ${shift > 0 ? 'later' : 'sooner'}`
+      : lost ? 'No finish in forecast' : !saved.reach && draft.reach ? 'New estimate'
+      : change > 0 ? 'Larger shortfall' : change < 0 ? 'Smaller shortfall' : 'Estimate changed';
+    const tone = change < 0 || shift < 0 ? 'good-t'
+      : missed || lost || change > 0 || (shift > 0 && after > 0) ? 'over-t' : '';
+    const by = target === month ? mName(target) : monthLabel(target);
+    let gap = '';
+    if (draft.deadlineStatus === 'past') gap = 'The target date has passed.';
+    else if (draft.deadlineStatus === 'unknown') gap = 'Shortfall unavailable for this target date.';
+    else if (restored) gap = `The ${inrX(before / 100)} ${by} shortfall is covered.`;
+    else if (before > 0 && change) gap = `${by} shortfall ${change > 0 ? 'grows' : 'falls'} from ${inrX(before / 100)} to ${inrX(after / 100)}.`;
+    else if (after > 0) gap = `${inrX(after / 100)} short by the end of ${by}.`;
+    const estimate = x => x.reach ? monthShort(x.reach) : 'No finish date in the forecast';
+    return { name: goal.name, priority, change, label, tone, gap,
+      target: monthShort(target), saved: estimate(saved), draft: estimate(draft) };
+  }
+
+  function budgetGoalRow(row) {
+    return `<div class="impact-goal">
+      <div class="impact-heading"><h3>${esc(row.name)}</h3><b class="${row.tone}">${row.label}</b></div>
+      <dl class="impact-dates">
+        <div><dt>Target</dt><dd>${row.target}</dd></div>
+        <div class="impact-saved"><dt>Saved estimate</dt><dd>${row.saved}</dd></div>
+        <div><dt>Draft estimate</dt><dd>${row.draft}</dd></div>
+      </dl>
+      ${row.gap ? `<p>${row.gap}</p>` : ''}
+    </div>`;
+  }
+
+  // Fixed contributions stay in the forecast. Show their funding gap once
+  // for the whole plan, even when none of the goal dates have moved.
+  function commitmentMessage({ month, savedPaise, draftPaise }) {
+    const when = monthLabel(month), amount = inrX(draftPaise / 100);
+    if (!savedPaise) return `${when} savings fall ${amount} short of fixed goal contributions.`;
+    if (!draftPaise) return `${when} savings now cover fixed goal contributions. Previously ${inrX(savedPaise / 100)} short.`;
+    return `${when} shortfall for fixed goal contributions changes from ${inrX(savedPaise / 100)} to ${amount}.`;
+  }
+
+  function renderBudgetGoals(result, spent, difference) {
+    // Pair names before sorting. Older backups can have duplicate IDs.
+    const rows = result.goals.map((g, i) => budgetGoalChange(g, S.goals[i], result.editMonth))
+      .filter(Boolean).sort((a, b) => a.priority - b.priority || b.change - a.change);
+    const first = rows[0], fixed = result.firstCommitmentChange;
+    if (!first && !fixed) return;
+    const plan = fixed ? commitmentMessage(fixed) : '';
+    const region = $('#budgetGoals');
+    let summary = plan, html = plan ? `<p class="impact-fixed ${fixed.draftPaise > fixed.savedPaise ? 'over-t' : 'good-t'}">${plan}</p>` : '';
+    if (first) {
+      const name = esc(budget.item.name);
+      const recorded = spent ? `Cash already counts ${inrX(spent)} spent on ${name}. ` : '';
+      const why = `Goals use your recurring plan. This draft sets aside ${inrX(Math.abs(difference))} ${difference > 0 ? 'more' : 'less'} for ${name} from ${mName(result.editMonth)}.`;
+      const more = rows.length > 1;
+      html += budgetGoalRow(first) + `
+        <button class="link impact-toggle" data-act="budget-details" aria-expanded="false" aria-controls="budgetGoalDetails">
+          ${more ? `<span>See all ${rows.length} changes</span><span>Show fewer changes</span>` : 'Why did this change?'}
+        </button>
+        <div id="budgetGoalDetails" hidden>
+          <p class="impact-original">Saved estimate for ${esc(first.name)} · ${first.saved}</p>
+          <p>${recorded}${why}</p>
+          ${rows.slice(1).map(budgetGoalRow).join('')}
+        </div>`;
+      summary = `${first.name}. ${first.label}. Target ${first.target}. Draft estimate ${first.draft}. ${first.gap}`
+        + (more ? ` ${rows.length} goals affected.` : '') + (plan ? ' ' + plan : '');
+    }
+    region.innerHTML = `<span class="eyebrow" aria-hidden="true">Effect on your goals</span>${html}`;
+    region.hidden = false;
+    $('#budgetGoalStatus').textContent = summary.trim();
+  }
+
+  function cancelGoalTimer() {
+    clearTimeout(budget.goalTimer);
+    budget.goalTimer = null;
+  }
+
+  function clearBudgetGoals() {
+    cancelGoalTimer();
+    const region = $('#budgetGoals');
+    if (region.contains(document.activeElement)) $('#budgetAmount').focus({ preventScroll: true });
+    region.hidden = true;
+    region.innerHTML = '';
+    $('#budgetGoalStatus').textContent = '';
+  }
+
+  function scheduleBudgetGoals(spent, difference) {
+    // The timer identifies this revision, even if the same cost is reopened.
+    const session = budget;
+    const timer = setTimeout(() => {
+      if (session !== budget || session.goalTimer !== timer) return;
+      session.goalTimer = null;
+      const result = compareBudgetGoals();
+      if (result.status === 'stale') checkBudget();
+      if (result.status === 'ready') renderBudgetGoals(result, spent, difference);
+    }, 200);
+    session.goalTimer = timer;
+  }
+
   // Only a successful write can replace the current state, trigger a mirror or be undone.
   function commitBudget(items) {
     const candidate = { ...S, items, savedAt: Date.now() };
@@ -1447,6 +1568,7 @@
 
   function saveBudget() {
     if (!budget?.item || !checkBudget()) return;
+    cancelGoalTimer();
     const { month } = budget;
     const { status, it, items } = draftBudget();
     if (status !== 'ready') return;
@@ -2170,6 +2292,12 @@
     preview: () => openPreview(),
     'preview-close': () => closePreview(),
     'budget-edit': t => editBudget(t.dataset.id),
+    'budget-details': t => {
+      const details = $('#budgetGoalDetails');
+      details.hidden = !details.hidden;
+      t.setAttribute('aria-expanded', String(!details.hidden));
+      if (!details.hidden) t.scrollIntoView({ block: 'center' });
+    },
     'budget-cancel': () => closeBudgetEditor(),
     'budget-save': saveBudget,
     'budget-review': reviewBudget,
@@ -2608,6 +2736,7 @@
   function positionBudget() {
     if (!budget?.item) return;
     const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+    $('#budgetEditor').classList.toggle('compact', S.goals.length > 0 && (viewport?.height || window.innerHeight) <= 560);
     $('#budgetEditor').style.setProperty('--budget-inset', inset + 'px');
   }
   viewport?.addEventListener('resize', positionBudget);

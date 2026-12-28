@@ -33,17 +33,43 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup) {
     replace(data) { backup = JSON.stringify(data); }
   };
   const element = () => ({
-    addEventListener: noop, setAttribute: noop, focus: noop, select: noop, style: { setProperty: noop },
+    attributes: new Map(),
+    setAttribute(key, value) { this.attributes.set(key, String(value)); },
+    getAttribute(key) { return this.attributes.get(key) ?? null; },
+    addEventListener: noop, focus: noop, select: noop, scrollIntoView: noop, style: { setProperty: noop },
     classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
-    querySelector: () => null, querySelectorAll: () => []
+    querySelector: () => null, querySelectorAll: () => [], contains: () => false
   });
   const main = element(), chips = element();
   const elements = { '#main': main, '#side': null, '#projBody': projection, '#fItems': chips };
-  for (const id of ['budget', 'preview', 'budgetEditor', 'budgetAmount', 'budgetImpact', 'budgetError', 'budgetSave']) {
+  for (const id of ['budget', 'preview', 'budgetEditor', 'budgetAmount', 'budgetImpact', 'budgetError', 'budgetSave',
+    'budgetGoals', 'budgetGoalStatus', 'budgetGoalDetails', 'budgetPrefix']) {
     elements['#' + id] = { ...element(), id };
   }
+  elements['[data-act="budget-details"]'] = element();
+  elements['#budgetGoalDetails'].hidden = true;
   elements['#budget'].hidden = elements['#budgetEditor'].hidden = true;
   const budgetAmount = Object.assign(elements['#budgetAmount'], { type: 'text', dataset: {}, closest: () => null });
+  // Only drive timers in the open editor. A tap skips the tap guard without
+  // waiting out the preview delay, so tests can save or cancel mid-edit.
+  const timers = new Set();
+  let elapsed = 0;
+  function schedule(fn, delay) {
+    if (elements['#budgetEditor'].hidden) return;
+    const timer = { fn, due: elapsed + delay };
+    timers.add(timer);
+    return timer;
+  }
+  function advance(ms) {
+    elapsed += ms;
+    now += ms;
+    for (const timer of timers) {
+      if (timer.due <= elapsed) {
+        timers.delete(timer);
+        timer.fn();
+      }
+    }
+  }
   const document = {
     body: { dataset: {} },
     querySelector: s => s in elements ? elements[s] : element(),
@@ -68,12 +94,14 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup) {
         backup = value;
       }
     },
-    matchMedia: () => ({ matches: true }), setInterval: noop, setTimeout: noop, clearTimeout: noop, console
+    matchMedia: () => ({ matches: true }), setInterval: noop, setTimeout: schedule, clearTimeout: t => timers.delete(t), console
   });
   storage.writes = 0; // Exclude startup normalization and migration.
   function tap(dataset) {
     now += 1000; // Let the post-render tap guard expire.
-    click({ target: { closest: () => ({ dataset }) }, preventDefault: noop });
+    const target = elements[`[data-act="${dataset.act}"]`] || {};
+    target.dataset = dataset;
+    click({ target: { closest: () => target }, preventDefault: noop });
   }
   function setReturn(rate) {
     input({ target: { id: 'projRate', value: String(rate), dataset: {}, closest: () => null } });
@@ -96,6 +124,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup) {
     input({ target: budgetAmount });
   }
   return {
+    advance, pendingTimer: () => timers.values().next().value?.fn,
     compareBudgetGoals: () => structuredClone(window.compareBudgetGoals()),
     goalEstimates: () => structuredClone(window.goalEstimates()),
     plan: () => structuredClone(window.plan()),
