@@ -32,8 +32,8 @@ https://github.com/user-attachments/assets/3486deaf-2640-47d2-8b4f-18a8a9eb4386
 - **Know what's left.** Home shows what will still be in your account at month end, after spending, bills and investments.
 - **Log a spend in seconds.** Type the amount and pick a category. Tap **Undo** while the confirmation is visible. You can also start from a home screen shortcut or Quick Settings tile.
 - **Mark bills paid with one tap.** Change or skip a fixed cost for a single month without touching your plan.
-- **Plan each month.** Set your income, costs and investments from this month on. Preview next month to see how changing a variable cost affects what's left before you save. The new amount starts next month and lasts until the next scheduled change or the cost ends.
-- **Save toward goals.** Link investments or use your monthly surplus to save for a house, a car or a trip. When you save a budget change, **Goals** updates your estimated finish date. Your target date stays the same.
+- **Plan each month.** Set your income, costs and investments from this month on. Preview next month and edit a variable cost to see how much cash you'll have left and which goals could finish sooner or later. The new amount starts next month and lasts until the next scheduled change or the cost ends.
+- **Save toward goals.** Link investments or use your monthly surplus to save for a house, a car or a trip. Before you save a budget change, check whether you could fall short by your deadline. Cash includes spending you've already recorded, while goals follow your recurring budget. In **Goals**, compare your estimated finish with the target date you set. Changing your budget leaves that target intact.
 - **See your patterns.** Compare spending by category and month, and check your pace. In **Insights → Wealth**, see what you plan to invest this month and how your scheduled contributions could grow over 1 to 30 years.
 - **Track money you lend.** Record who owes you, and put full or partial repayments back wherever you like.
 - **Light and dark themes** that follow your phone.

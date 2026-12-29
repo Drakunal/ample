@@ -614,6 +614,8 @@ textarea { font: 13px/1.45 ui-monospace, Menlo, monospace; min-height: 88px; res
 .gcard .gname b { display: block; font-size: 16px; font-weight: 620; letter-spacing: -0.015em; }
 .gcard .gname small, .gcard .gamt small { display: block; font-size: 12.5px; color: var(--muted); font-weight: 450; margin-top: 2px; }
 .gcard .gamt { text-align: right; font-size: 17px; font-weight: 640; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.gcard .gname { overflow-wrap: anywhere; }
+.gcard .goal-dates { grid-column: 1 / -1; color: var(--ink-2); font-size: 14px; margin-top: 4px; }
 .gcard .meter { grid-column: 1 / -1; height: 8px; margin: 12px 0 0; }
 .back-link { display: inline-flex; align-items: center; min-height: 32px; margin: -6px 0 6px; font-size: 14px; }
 .paste-restore summary { list-style: none; }
@@ -1267,6 +1269,31 @@ body:has(#budget:not([hidden])) { overflow: hidden; }
 .budget-change strong { font-size: 30px; font-weight: 550; color: var(--ink); }
 #budgetImpact b { font-weight: 610; }
 #budgetImpact p { margin-top: 6px; }
+.cash-short { display: none; }
+#budgetGoals { margin-top: 18px; overflow-wrap: anywhere; }
+.impact-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 10px; margin-top: 6px; }
+.impact-heading h3 { font: 520 25px/1.12 var(--display); letter-spacing: -.02em; }
+.impact-heading b { font-size: 15px; font-weight: 620; }
+.impact-dates { display: flex; flex-wrap: wrap; gap: 10px; margin: 11px 0 0; }
+.impact-dates > div { flex: 1 1 100px; }
+.impact-dates > div + div { border-left: 1px solid var(--line-2); padding-left: 12px; }
+.impact-dates dt { font-size: 14px; color: var(--muted); }
+.impact-dates dd { margin: 2px 0 0; font: 520 21px/1.28 var(--display); }
+.impact-goal p, .impact-fixed { margin-top: 8px; font-weight: 580; }
+.impact-fixed + .impact-goal, #budgetGoalDetails .impact-goal { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+.impact-toggle { display: inline-flex; align-items: center; gap: 10px; }
+.impact-toggle[aria-expanded=false] span:last-child, .impact-toggle[aria-expanded=true] span:first-child { display: none; }
+.impact-toggle::after { content: ''; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.impact-toggle[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+#budgetGoalDetails > p { color: var(--ink-2); font-size: 14px; }
+.impact-original { display: none; }
+@media (max-width: 959px) {
+  #budgetGoals > .impact-goal .impact-saved { display: none; }
+  .impact-original { display: block; margin-bottom: 6px; font-weight: 600; }
+  #budgetGoalDetails .impact-saved { order: 1; flex-basis: 100%; border: 0; padding: 0; }
+  #budgetGoalDetails .impact-saved dt, #budgetGoalDetails .impact-saved dd { display: inline; font: inherit; }
+  #budgetGoalDetails .impact-saved dd { margin-left: 6px; }
+}
 .budget-actions { display: grid; grid-template-columns: auto 1fr; gap: 10px; position: sticky; bottom: 0; padding: 16px 0 calc(var(--sab) + 16px); background: var(--surface); }
 .budget-actions .primary { padding: 6px 12px; }
 @media (max-height: 560px) {
@@ -1275,6 +1302,33 @@ body:has(#budget:not([hidden])) { overflow: hidden; }
   #budgetTitle { font-size: 22px; }
   #budgetImpact { padding: 10px 12px; margin-top: 10px; }
   .budget-actions { padding: 10px 0 calc(var(--sab) + 10px); }
+}
+/* Some Android keyboards shrink only the visual viewport. Keep the changed
+   goal next to cash, with the unchanged months just below the explanation. */
+.compact .budget-panel { display: grid; grid-template-columns: minmax(0, 1fr); }
+.compact .budget-field { margin: 4px 0 0; }
+.compact #budgetScope { order: 1; gap: 2px; margin-top: 8px; }
+.compact .budget-actions { order: 2; }
+.compact #budgetImpact:not([hidden]) { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; margin-top: 8px; padding: 8px 12px; }
+.compact #budgetImpact .cash-prefix { display: none; }
+.compact #budgetImpact .cash-short { display: inline; }
+.compact #budgetImpact .budget-change { font-size: 17px; margin: 0; }
+.compact #budgetImpact strong { font-size: 21px; }
+.compact #budgetImpact p { margin: 0; }
+.compact #budgetGoals { margin-top: 6px; }
+.compact #budgetGoals .eyebrow { display: none; }
+.compact .impact-heading h3 { font-size: 20px; }
+.compact .impact-dates { margin-top: 4px; gap: 4px 8px; }
+.compact .impact-dates > div { flex: auto; }
+.compact .impact-dates > div + div { border: 0; padding: 0; }
+.compact .impact-dates dt, .compact .impact-dates dd { display: inline; font: 500 14px/1.4 var(--font); }
+.compact .impact-dates dd { font-weight: 650; margin-left: 4px; }
+.compact .impact-goal p { margin-top: 4px; font-size: 14px; }
+@media (max-height: 440px) {
+  .compact .budget-grab { padding-bottom: 4px; }
+  .compact #budgetAmount, .compact .budget-actions .primary { min-height: 48px; }
+  .compact .budget-actions { padding: 6px 0 calc(var(--sab) + 6px); }
+  .compact .impact-heading { margin-top: 2px; }
 }
 /* In landscape the keyboard may leave room only for the field. Let the actions scroll. */
 @media (max-height: 320px) {
