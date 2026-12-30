@@ -1229,18 +1229,18 @@
     renderPreview();
     checkBudget();
     $('[data-act="preview-close"]').focus({ preventScroll: true });
-    if (!native && !fromPop) history.pushState({ budget: 1, session: bootAt }, '');
+    if (!fromPop) pushLayer({ budget: 1 });
   }
 
   function closePreview(fromPop = false) {
-    const add = budget.add;
     budget = null;
     $('#budget').hidden = true;
     $('#preview').innerHTML = '';
     $('.app').inert = $('.tabbar').inert = $('.fab').inert = false;
     $('[data-act="preview"]')?.focus({ preventScroll: true });
-    if (!native && !fromPop && history.state?.budget) history.back();
-    if (add) handleLink('nest://add');
+    // Wait for Back to reach the base entry before pushing a queued spend.
+    if (!native && !fromPop && history.state?.budget) leaveLayer();
+    else if (pendingAdd) requestAdd();
   }
 
   function budgetScope(it, month) {
@@ -1294,7 +1294,7 @@
     input.value = String(it.planned);
     updateBudget(input);
     positionBudget();
-    if (!native && !fromPop) history.pushState({ budget: 2, session: bootAt }, '');
+    if (!fromPop) pushLayer({ budget: 2 });
     input.focus({ preventScroll: true });
     input.select();
   }
@@ -2139,10 +2139,12 @@
 
   const lastDayOf = k => `${k}-${pad(daysInMonth(k))}`;
   const defaultDate = () => viewMonth === thisMonth() ? todayISO() : viewMonth > thisMonth() ? `${viewMonth}-01` : lastDayOf(viewMonth);
-  function openSheet(itemId, entry, prefill, opener = document.activeElement) {
+  function openSheet(itemId, entry, prefill, opener = document.activeElement, replace = false) {
     if (spendSession) return;
+    pendingAdd = false;
+    deferWelcome();
     if (rollMonth()) render();
-    const session = spendSession = { baseline: localCopy, plan: S, opener };
+    const session = spendSession = { id: ++sheetId, baseline: localCopy, plan: S, opener };
     sh.editing = entry ? entry.id : null;
     sh.all = false;
     sh.item = entry ? (itemOf(entry.itemId) ? entry.itemId : 'other') : (itemId || chipOrder()[0]?.id || 'other');
@@ -2162,14 +2164,13 @@
     setTimeout(() => {
       if (session === spendSession && !sheet.contains(document.activeElement)) $('#sheetForm').focus({ preventScroll: true });
     }, 60);
-    closingPop = false;
-    history.pushState({ sheet: 1 }, '');
+    pushLayer({ sheet: session.id }, replace);
   }
 
   // Back, a swipe or the scrim should not silently lose a rejected draft.
   function dismissSpend(fromPop = false) {
     if (!spendSession?.failed) { closeSheet(fromPop); return; }
-    if (fromPop) history.pushState({ sheet: 1 }, '');
+    if (fromPop) pushLayer({ sheet: spendSession.id });
     sheet.style.setProperty('--drag', '0px');
     if (spendSession.confirming) { keepSpend(); return; }
     spendSession.confirming = true;
@@ -2183,7 +2184,6 @@
     $('#sheetForm').inert = false;
     ($('#fSave').disabled ? $('#sheetForm') : $('#fSave')).focus();
   }
-  let closingPop = false;
   function closeSheet(fromPop) {
     if (!spendSession) return;
     const { opener } = spendSession;
@@ -2204,14 +2204,48 @@
         target = $$('#main [data-act]').find(el => el.dataset.act === act && el.dataset.id === id && el.dataset.item === item);
       }
       (target || $('#main')).focus({ preventScroll: true });
+    } else {
+      (visibleEl('.fab, .rail-add') || $('#main')).focus({ preventScroll: true });
     }
-    if (!fromPop && history.state && history.state.sheet) { closingPop = true; history.back(); }
+    if (!native && !fromPop && history.state?.sheet) leaveLayer();
   }
-  window.addEventListener('popstate', e => {
-    if (closingPop) { closingPop = false; return; }
-    if (budget && location.hash === '#add') return;
-    if (sheet.classList.contains('open')) { dismissSpend(true); return; }
-    const layer = e.state?.session === bootAt && e.state.budget;
+
+  // Android has its own Back handler. On web, remember which layer owns
+  // the current entry so a fragment change can't masquerade as Back.
+  let sheetId = 0, pendingAdd = false, leavingLayer = false;
+  const position = () => window.navigation?.currentEntry?.index ?? history.length;
+  let layerPosition = position(), currentLayer = history.state;
+  function pushLayer(layer, replace = false) {
+    if (native) return;
+    currentLayer = { ...layer, session: bootAt };
+    if (replace) history.replaceState(currentLayer, '');
+    else history.pushState(currentLayer, '');
+    layerPosition = position();
+  }
+  function leaveLayer() {
+    leavingLayer = true;
+    history.back();
+  }
+  window.addEventListener('popstate', () => {
+    if (hashLink()) return;
+    layerPosition = position();
+    const state = history.state;
+    const owned = state?.session === bootAt;
+    const previous = currentLayer;
+    currentLayer = state;
+    // Skip copies on the way back, never on Forward or a second event
+    // for this same entry. No draft data goes into history.
+    if (owned && previous?.repeat > (state.repeat || 0)
+      && previous.sheet === state.sheet && previous.budget === state.budget) {
+      history.back();
+      return;
+    }
+    leavingLayer = false;
+    if (spendSession) {
+      if (!owned || state.sheet !== spendSession.id) dismissSpend(true);
+      return;
+    }
+    const layer = owned && state.budget;
     if (budget?.item && layer !== 2) closeBudgetEditor(true);
     if (budget && !layer) closePreview(true);
     else if (!budget && layer) openPreview(true);
@@ -2221,6 +2255,7 @@
       if (budget.lastId) editBudget(budget.lastId, true);
       if (!budget.item) history.back();
     }
+    if (!budget && pendingAdd) requestAdd();
   });
 
   // Copy the affected row as well as the list. A failed edit must not leak
@@ -2346,7 +2381,12 @@
     renderDate();
   });
   sheet.inert = true;
-  $('#fNote').addEventListener('focus', () => setTimeout(() => { const b = $('#fSave'); if (b) b.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 350));
+  $('#fNote').addEventListener('focus', () => {
+    const session = spendSession;
+    setTimeout(() => {
+      if (session === spendSession && document.activeElement === $('#fNote')) $('#fSave').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 350);
+  });
   // Pressing Save while typing a note must not move focus first: that would bring the chips and keypad
   // back, shift Save down and make the tap miss.
   $('#fSave').addEventListener('mousedown', e => { if (document.activeElement && document.activeElement.id === 'fNote') e.preventDefault(); });
@@ -2855,26 +2895,63 @@
     else if (e.key === 'Enter') { e.preventDefault(); $('#sheetForm').requestSubmit(); }
   });
 
-  /* ================= Android integration ================= */
-  function handleLink(url) {
-    if (!url || !/^(nest:\/\/add|#add$)/.test(url)) return;
-    if (budget) { budget.add = true; return; }
-    if (sheet.classList.contains('open')) return;
-    view = 'home'; viewMonth = thisMonth(); render(true);
-    setTimeout(() => openSheet(), 150);
+  /* ================= Add spend shortcuts ================= */
+  function requestAdd(replace = false) {
+    if (spendSession) return;
+    if (budget || leavingLayer) { pendingAdd = true; deferWelcome(); return; }
+    if (view !== 'home' || viewMonth !== thisMonth()) {
+      view = 'home'; viewMonth = thisMonth(); render(true);
+    }
+    openSheet(null, null, null, null, replace);
   }
+
+  // Handle a live fragment before the browser adds an entry or moves focus.
+  window.navigation?.addEventListener('navigate', e => {
+    if (!e.hashChange || !e.cancelable || e.navigationType === 'traverse') return;
+    if (new URL(e.destination.url).hash !== '#add') return;
+    e.preventDefault();
+    requestAdd();
+  });
+  // Initial URLs and browsers without cancellable navigation. Either
+  // popstate or hashchange can arrive first. Cleaning the URL consumes both.
   function hashLink() {
-    if (location.hash !== '#add') return;
-    if (budget && !native) { budget.add = true; history.back(); return; }
-    history.replaceState(null, '', location.pathname + location.search);
-    setTimeout(() => handleLink('#add'), 200);
+    if (location.hash !== '#add') return false;
+    // Appending can also shorten history by replacing several Forward slots.
+    const appended = position() !== layerPosition;
+    const active = spendSession || budget || leavingLayer;
+    const clean = location.pathname + location.search;
+    if (active && !native) {
+      // Older browsers can't reliably distinguish an append over Forward
+      // history from a replacement. Preserve the layer until a real Back.
+      currentLayer = { ...currentLayer, repeat: (currentLayer.repeat || 0) + 1 };
+      history.replaceState(currentLayer, '', clean);
+    } else {
+      history.replaceState(appended ? history.state : currentLayer, '', clean);
+    }
+    requestAdd(appended && !active);
+    return true;
   }
-  hashLink();
   window.addEventListener('hashchange', hashLink);
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
-  if (Cap && Cap.Plugins && Cap.Plugins.App) {
-    const App = Cap.Plugins.App;
+  /* ================= Android integration ================= */
+  async function listenForAdd(App) {
+    // Capacitor retains the initial VIEW intent for appUrlOpen. The launch
+    // snapshot can describe that same tap long after the form was dismissed.
+    const isAdd = event => /^nest:\/\/add\/?(?:[?#]|$)/.test(event?.url);
+    let listening = false;
+    try {
+      await App.addListener('appUrlOpen', event => { if (isAdd(event)) requestAdd(); });
+      listening = true;
+    } catch { /* A missing listener can still use the cold launch URL. */ }
+    let launch;
+    try { launch = await App.getLaunchUrl(); } catch { return; }
+    if (!isAdd(launch) || welcomeDeferred) return;
+    if (listening) deferWelcome();
+    else requestAdd();
+  }
+  function registerApp(App) {
+    if (!App.addListener) return listenForAdd(App);
     const typing = () => document.querySelector('.due-input:not([data-closed])');
     App.addListener('backButton', () => {
       if (budget) { if (budget.item) closeBudgetEditor(); else closePreview(); return; }
@@ -2890,8 +2967,6 @@
       else if (viewMonth !== thisMonth()) { const d = viewMonth > thisMonth() ? -1 : 1; viewMonth = thisMonth(); haptic(); render(true, d); }
       else App.exitApp();
     });
-    App.addListener('appUrlOpen', e => handleLink(e && e.url));
-    App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
     App.addListener('resume', () => {
       const rolled = rollMonth();
       if (spendSession) renderDate();
@@ -2901,6 +2976,7 @@
       if (budget) checkBudget();
     });
     App.addListener('pause', () => { commitDue(typing()); lastFlush = Date.now(); mirror(); });
+    return listenForAdd(App);
   }
 
   let wide = matchMedia('(min-width: 960px)').matches;
@@ -3127,14 +3203,14 @@
       ],
     },
   };
-  let tourAt = -1, tourName = 'app';
+  let tourAt = -1, tourName = 'app', welcomeDeferred = false, tourTimer, tourFocus;
   const curTour = () => TOURS[tourName];
   const visibleEl = sel => [...document.querySelectorAll(sel)].find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; });
   function startTour(name = 'app') {
-    if (spendSession?.failed) return;
+    if (spendSession || budget || pendingAdd) return;
+    clearTimeout(tourTimer);
     tourName = name;
     const T = curTour();
-    if (sheet.classList.contains('open')) closeSheet();
     if (view !== T.view || (T.view === 'goals' && goalId)) { view = T.view; goalId = null; render(true); }
     window.scrollTo(0, 0);
     document.body.classList.remove('scrolled');
@@ -3169,14 +3245,24 @@
       else card.style.top = `${r.bottom + pad + 14}px`;
     }
     card.classList.remove('in'); void card.offsetWidth; card.classList.add('in');
-    setTimeout(() => { const b = el.querySelector('[data-act="tour-next"]'); if (b) b.focus({ preventScroll: true }); }, 60);
+    clearTimeout(tourFocus);
+    tourFocus = setTimeout(() => el.querySelector('[data-act="tour-next"]')?.focus({ preventScroll: true }), 60);
   }
-  function endTour(finished) {
-    const el = $('#tour'); if (!el) return;
-    try { localStorage.setItem(curTour().key, '1'); } catch (e) { /* ignore */ }
+  function removeTour() {
+    clearTimeout(tourFocus);
     document.body.classList.remove('touring');
     $('.app').inert = false; $('.tabbar').inert = false; $('.fab').inert = false;
-    el.remove(); tourAt = -1;
+    $('#tour').remove(); tourAt = -1;
+  }
+  function deferWelcome() {
+    welcomeDeferred = true;
+    clearTimeout(tourTimer);
+    if (tourAt >= 0) removeTour();
+  }
+  function endTour(finished) {
+    if (tourAt < 0) return;
+    try { localStorage.setItem(curTour().key, '1'); } catch (e) { /* ignore */ }
+    removeTour();
     if (finished && tourName === 'app') go('plan');
   }
   const tourSeen = name => { try { return localStorage.getItem(TOURS[name].key) === '1'; } catch (e) { return true; } };
@@ -3188,14 +3274,20 @@
   document.addEventListener('keydown', e => { if (tourAt >= 0 && e.key === 'Escape') { e.stopPropagation(); endTour(false); } }, true);
   // App tour: first run only, when nothing is saved yet.
   function maybeTour() {
-    if (!tourSeen('app') && !S.items.length && !S.entries.length && !S.goals.length) setTimeout(() => startTour('app'), 500);
+    const eligible = () => !welcomeDeferred && view === 'home' && tourAt < 0 && !tourSeen('app')
+      && !S.items.length && !S.entries.length && !S.goals.length;
+    if (eligible()) tourTimer = setTimeout(() => { if (eligible()) startTour('app'); }, 500);
   }
   // Goals tour: the first time Goals is opened on this device.
   function maybeGoalsTour() {
-    if (view === 'goals' && !goalId && tourAt < 0 && !tourSeen('goals')) setTimeout(() => { if (view === 'goals' && !goalId && tourAt < 0) startTour('goals'); }, 450);
+    clearTimeout(tourTimer);
+    const eligible = () => view === 'goals' && !goalId && tourAt < 0 && !tourSeen('goals');
+    if (eligible()) tourTimer = setTimeout(() => { if (eligible()) startTour('goals'); }, 450);
   }
 
   render(true);
+  hashLink();
+  const launch = Cap?.Plugins?.App && registerApp(Cap.Plugins.App);
   if (bootFellBack && unreadableRaw()) setTimeout(() => toast('Some saved data could not be read. See Plan, Backup.'), 600);
-  reconcile().finally(maybeTour);
+  Promise.all([reconcile(), launch]).then(maybeTour);
 })();

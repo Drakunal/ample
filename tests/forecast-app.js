@@ -30,7 +30,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
   const projection = {};
   const storage = {
     writes: 0, blocked: !!startup.blocked, readBlocked: !!startup.readBlocked,
-    raw: () => backup, copies: new Map(),
+    raw: () => backup, copies: new Map(startup.copies),
     // Simulate another tab replacing the saved data before its storage event arrives.
     replace(data) { backup = JSON.stringify(data); }
   };
@@ -50,7 +50,8 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
     querySelector: () => null, querySelectorAll: () => [], contains: () => false
   });
   const main = element(), chips = element();
-  const elements = { '#main': main, '#side': null, '#projBody': projection, '#fItems': chips };
+  const elements = { '#main': main, '#side': null, '#projBody': projection, '#fItems': chips,
+    '#tour': null, '.due-input:not([data-closed])': null };
   for (const id of ['budget', 'preview', 'budgetEditor', 'budgetAmount', 'budgetImpact', 'budgetError', 'budgetSave',
     'budgetGoals', 'budgetGoalStatus', 'budgetGoalDetails', 'budgetPrefix',
     'sheet', 'sheetForm', 'sheetDiscard', 'fSave', 'fNote', 'fAmount', 'fDate', 'spendError', 'mirrorStatus', 'toast']) {
@@ -68,24 +69,39 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
   // A tap skips the tap guard without waiting out the preview delay.
   const timers = new Set();
   let elapsed = 0;
-  function schedule(fn, delay) {
-    if (elements['#budgetEditor'].hidden && !elements['#sheet'].attributes.has('aria-hidden')) return;
+  function schedule(fn, delay = 0) {
+    if (!startup.timers && elements['#budgetEditor'].hidden && !elements['#sheet'].attributes.has('aria-hidden')) return;
     const timer = { fn, due: elapsed + delay };
     timers.add(timer);
     return timer;
   }
   function advance(ms) {
-    elapsed += ms;
-    now += ms;
-    for (const timer of timers) {
-      if (timer.due <= elapsed) {
-        timers.delete(timer);
-        timer.fn();
-      }
+    // Run nested callbacks in order, even when advancing past multiple launch timers.
+    const end = elapsed + ms;
+    while (timers.size) {
+      const timer = [...timers].sort((a, b) => a.due - b.due)[0];
+      if (timer.due > end) break;
+      now += timer.due - elapsed;
+      elapsed = timer.due;
+      timers.delete(timer);
+      timer.fn();
     }
+    now += end - elapsed;
+    elapsed = end;
   }
   const document = {
-    body: { dataset: {}, classList: classList() },
+    body: { dataset: {}, classList: classList(), appendChild(el) { elements['#' + el.id] = el; } },
+    createElement() {
+      const children = new Map();
+      return {
+        ...element(),
+        querySelector(s) {
+          if (!children.has(s)) children.set(s, element());
+          return children.get(s);
+        },
+        remove() { elements['#' + this.id] = null; }
+      };
+    },
     querySelector: s => s in elements ? elements[s] : element(),
     querySelectorAll: () => [],
     addEventListener(type, handler) {
@@ -96,10 +112,12 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
       if (type === 'keydown') keydowns.push(handler);
     }
   };
-  const window = { addEventListener: noop, scrollTo: noop };
-  if (phoneBackup) window.Capacitor = { isNativePlatform: () => true, Plugins: { NestBackup: phoneBackup } };
+  const window = { addEventListener: noop, scrollTo: noop, history: { pushState: noop }, location: {}, ...startup.window };
+  if (phoneBackup || startup.app) {
+    window.Capacitor = { isNativePlatform: () => true, Plugins: { NestBackup: phoneBackup, App: startup.app } };
+  }
   app.runInNewContext({
-    Date: Clock, document, window, history: { pushState: noop }, location: {},
+    Date: Clock, document, window, history: window.history, location: window.location, URL,
     JSON: {
       parse: JSON.parse,
       stringify(value) {
