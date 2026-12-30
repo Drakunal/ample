@@ -10,7 +10,7 @@
   <title>Ample</title>
   <link rel="preload" href="fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/newsreader-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=59">
+  <link rel="stylesheet" href="styles.css?v=60">
 </head>
 <body>
   <div class="app">
@@ -34,7 +34,7 @@
   </div>
 
   <div class="sheet" id="sheet" aria-hidden="true">
-    <div class="sheet-scrim" data-act="sheet-close"></div>
+    <div class="sheet-scrim" data-act="dismiss-spend"></div>
     <form class="sheet-panel" id="sheetForm" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" autocomplete="off">
       <div class="sheet-grab" id="sheetGrab">
         <span class="handle" aria-hidden="true"></span>
@@ -57,14 +57,24 @@
         <input id="fNote" class="note-input" type="text" maxlength="80" placeholder="Add a note" aria-label="Note">
       </div>
       <div class="keypad" id="keypad"></div>
-      <button type="submit" class="primary save" id="fSave" disabled>Save</button>
+      <div class="spend-actions">
+        <div id="spendError" role="alert" aria-atomic="true"></div>
+        <button type="submit" class="primary save" id="fSave" aria-describedby="spendError" disabled>Save</button>
+      </div>
     </form>
+    <div id="sheetDiscard" role="alertdialog" aria-modal="true" aria-labelledby="discardTitle" hidden>
+      <div>
+        <h2 id="discardTitle">Discard your unsaved changes?</h2>
+        <button type="button" class="primary" data-act="keep-spend">Keep editing</button>
+        <button type="button" class="secondary danger" data-act="discard-spend">Discard</button>
+      </div>
+    </div>
   </div>
 
   <input type="file" id="restoreFile" hidden aria-hidden="true" tabindex="-1">
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=64"></script>
+  <script src="app.js?v=65"></script>
 </body>
 </html>

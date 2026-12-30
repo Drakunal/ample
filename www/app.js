@@ -199,6 +199,9 @@
   }
 
   let fellBack = false;
+  // Preserve the exact bytes read even if the startup normalization write fails.
+  // A new installation has no key, while an unreadable record still occupies it.
+  let localCopy = null;
   function load() {
     let raw = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { /* storage unavailable */ }
@@ -207,7 +210,9 @@
         const s = JSON.parse(raw);
         if (valid(s)) {
           if (s.version === 1) { try { localStorage.setItem(KEY + '.pre-goals', raw); } catch (e) { /* best effort */ } }
-          return normalize(migrate(s));
+          const plan = normalize(migrate(s));
+          localCopy = raw;
+          return plan;
         }
       } catch (e) { /* unreadable */ }
       // Keep the unreadable copy aside instead of silently replacing it.
@@ -221,15 +226,38 @@
   const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const NB = native ? (Cap.registerPlugin ? Cap.registerPlugin('NestBackup') : Cap.Plugins && Cap.Plugins.NestBackup) : null;
   let mirrorT, nativeReady = !NB;   // nothing is pushed to the phone copy until it has been compared on start
+  let mirrorAttempt = 0, mirrorFailed = false;
+  function mirrorNotice() {
+    const el = $('#mirrorStatus');
+    if (!el) return;
+    el.hidden = !mirrorFailed;
+    el.innerHTML = mirrorFailed
+      ? 'Couldn’t update the phone copy. <button class="link" data-act="retry-mirror">Retry phone copy</button>' : '';
+  }
   function mirror(opts = {}) {
     if (!NB || !nativeReady || fellBack) return;
     clearTimeout(mirrorT);
-    const send = () => { try { NB.saveState({ json: JSON.stringify(S), force: !!opts.force }).catch(() => {}); } catch (e) { /* ignore */ } };
+    const attempt = ++mirrorAttempt;
+    const send = async () => {
+      let written = false;
+      try {
+        // A manual retry copies only the current acknowledged plan. It must
+        // never replay a spend or force an overwrite of a protected file.
+        const json = JSON.stringify(S);
+        // Recovery may have loaded a newer phone plan that could not be saved locally.
+        if (opts.retry && (json !== localCopy || localStorage.getItem(KEY) !== json)) {
+          toast('Saved data changed. Reopen Ample before retrying the phone copy.');
+          return;
+        }
+        const result = await NB.saveState({ json, force: !!opts.force });
+        written = result?.written !== false;
+      } catch (e) { /* a bridge failure does not undo a successful local save */ }
+      if (attempt !== mirrorAttempt) return;
+      mirrorFailed = !written;
+      mirrorNotice();
+    };
     if (opts.soft) mirrorT = setTimeout(send, 500); else send();
   }
-  // Keep the exact bytes we acknowledged. Normalizing another tab's data can
-  // add legacy defaults, so reserializing the model is not a revision check.
-  let localCopy = null;
   function persistLocal(state = S) {
     try {
       const json = JSON.stringify(state);
@@ -1121,6 +1149,7 @@
         <div class="pane">
           ${native
             ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Ample backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Ample</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
+               <div id="mirrorStatus" role="status" hidden></div>
                <p class="muted" id="backupStatus" style="font-size:14px;margin-bottom:14px">Checking the last backup...</p>`
             : `<p class="muted" style="font-size:14px;margin-bottom:14px">In the phone app, backups happen by themselves twice a day. Here you can copy one or restore from a file.</p>`}
           ${unreadableRaw() ? `<div class="restore-confirm" role="alert"><p><b>Some saved data could not be read.</b> A copy was kept. You can try to load it; anything unusable in it is skipped.</p><div class="backup-actions"><button class="secondary" data-act="restore-unreadable">Try to load it</button></div></div>` : ''}
@@ -1322,16 +1351,21 @@
 
   // Check the actual saved content too. A storage event from another tab can
   // arrive after a tap, and two saves can share the same millisecond.
-  function budgetProblem(month, baseline, now = thisMonth()) {
-    if (month !== addMonths(now, 1)) return 'The month changed. Close the preview and check your plan.';
+  const planChanged = 'Your plan changed. Review the latest amounts before editing.';
+  function storageProblem(baseline) {
     if (!nativeReady) return readingPhone ? 'Still checking the copy on this phone. Try again in a moment.'
       : 'Could not check the copy on this phone. Try again.';
     try {
       if (localCopy !== baseline || localStorage.getItem(KEY) !== baseline) {
-        return 'Your plan changed. Review the latest amounts before editing.';
+        return planChanged;
       }
     } catch (e) { return 'Could not read your saved plan. Try again.'; }
     return '';
+  }
+
+  function budgetProblem(month, baseline, now = thisMonth()) {
+    if (month !== addMonths(now, 1)) return 'The month changed. Close the preview and check your plan.';
+    return storageProblem(baseline);
   }
 
   function checkBudget() {
@@ -2041,6 +2075,7 @@
   /* ================= sheet ================= */
   const sheet = $('#sheet');
   const sh = { editing: null, item: null, date: todayISO(), amt: '', all: false };
+  let spendSession = null;
 
   $('#keypad').innerHTML = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back']
     .map(k => `<button type="button" data-act="key" data-k="${k}" ${k === 'back' ? 'class="back" aria-label="Delete digit"' : ''}>${k === 'back' ? '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7 6-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' : k}</button>`).join('');
@@ -2085,9 +2120,10 @@
     el.classList.toggle('empty', !sh.amt);
     if (bump) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
     const n = toNum(sh.amt);
-    const ok = n > 0 && !!sh.item;
+    const ok = n > 0 && !!sh.item && !spendSession?.stale;
     $('#fSave').disabled = !ok;
-    $('#fSave').textContent = n > 0 ? `${sh.editing ? 'Save' : 'Add'} ${inrX(n)}${sh.item ? ` to ${itemName(sh.item === 'other' ? '' : sh.item)}` : ''}` : (sh.editing ? 'Save' : 'Enter an amount');
+    $('#fSave').textContent = spendSession?.stale ? 'Plan changed' : spendSession?.failed ? 'Try again'
+      : n > 0 ? `${sh.editing ? 'Save' : 'Add'} ${inrX(n)}${sh.item ? ` to ${itemName(sh.item === 'other' ? '' : sh.item)}` : ''}` : (sh.editing ? 'Save' : 'Enter an amount');
   }
   function pressKey(k) {
     let a = sh.amt;
@@ -2103,10 +2139,10 @@
 
   const lastDayOf = k => `${k}-${pad(daysInMonth(k))}`;
   const defaultDate = () => viewMonth === thisMonth() ? todayISO() : viewMonth > thisMonth() ? `${viewMonth}-01` : lastDayOf(viewMonth);
-  function openSheet(itemId, entry, prefill) {
+  function openSheet(itemId, entry, prefill, opener = document.activeElement) {
+    if (spendSession) return;
     if (rollMonth()) render();
-    const wasOpen = sheet.classList.contains('open');
-    if (!wasOpen) sheetOpener = document.activeElement;
+    const session = spendSession = { baseline: localCopy, plan: S, opener };
     sh.editing = entry ? entry.id : null;
     sh.all = false;
     sh.item = entry ? (itemOf(entry.itemId) ? entry.itemId : 'other') : (itemId || chipOrder()[0]?.id || 'other');
@@ -2123,24 +2159,58 @@
     clearTimeout(toastTimer); $('#toast').classList.remove('show'); undoFn = null;
     sheet.setAttribute('aria-hidden', 'false');
     sheet.inert = false; $('.app').inert = true; $('.tabbar').inert = true; $('.fab').inert = true;
-    setTimeout(() => { const p = $('.sheet-panel'); if (p) p.focus({ preventScroll: true }); }, 60);
-    if (!wasOpen) { closingPop = false; history.pushState({ sheet: 1 }, ''); }
+    setTimeout(() => {
+      if (session === spendSession && !sheet.contains(document.activeElement)) $('#sheetForm').focus({ preventScroll: true });
+    }, 60);
+    closingPop = false;
+    history.pushState({ sheet: 1 }, '');
   }
-  let closingPop = false, sheetOpener = null;
+
+  // Back, a swipe or the scrim should not silently lose a rejected draft.
+  function dismissSpend(fromPop = false) {
+    if (!spendSession?.failed) { closeSheet(fromPop); return; }
+    if (fromPop) history.pushState({ sheet: 1 }, '');
+    sheet.style.setProperty('--drag', '0px');
+    if (spendSession.confirming) { keepSpend(); return; }
+    spendSession.confirming = true;
+    $('#sheetForm').inert = true;
+    $('#sheetDiscard').hidden = false;
+    $('[data-act="keep-spend"]').focus();
+  }
+  function keepSpend() {
+    spendSession.confirming = false;
+    $('#sheetDiscard').hidden = true;
+    $('#sheetForm').inert = false;
+    ($('#fSave').disabled ? $('#sheetForm') : $('#fSave')).focus();
+  }
+  let closingPop = false;
   function closeSheet(fromPop) {
-    if (!sheet.classList.contains('open')) return;
+    if (!spendSession) return;
+    const { opener } = spendSession;
+    spendSession = null;
+    $('#sheetDiscard').hidden = true;
+    $('#sheetForm').inert = false;
+    $('#spendError').textContent = '';
     sheet.classList.remove('open');
     sheet.setAttribute('aria-hidden', 'true');
     if (document.activeElement) document.activeElement.blur();
     sheet.inert = true; $('.app').inert = false; $('.tabbar').inert = false; $('.fab').inert = false;
-    if (sheetOpener && sheetOpener.isConnected && sheetOpener !== document.body) sheetOpener.focus({ preventScroll: true });
-    sheetOpener = null;
+    if (opener && opener !== document.body) {
+      // Saving redraws the list. Return keyboard users to the replacement
+      // row, or to the current page if the edit moved it out of view.
+      let target = opener;
+      if (!target.isConnected) {
+        const { act, id, item } = opener.dataset;
+        target = $$('#main [data-act]').find(el => el.dataset.act === act && el.dataset.id === id && el.dataset.item === item);
+      }
+      (target || $('#main')).focus({ preventScroll: true });
+    }
     if (!fromPop && history.state && history.state.sheet) { closingPop = true; history.back(); }
   }
   window.addEventListener('popstate', e => {
     if (closingPop) { closingPop = false; return; }
     if (budget && location.hash === '#add') return;
-    if (sheet.classList.contains('open')) { closeSheet(true); return; }
+    if (sheet.classList.contains('open')) { dismissSpend(true); return; }
     const layer = e.state?.session === bootAt && e.state.budget;
     if (budget?.item && layer !== 2) closeBudgetEditor(true);
     if (budget && !layer) closePreview(true);
@@ -2153,35 +2223,97 @@
     }
   });
 
+  // Copy the affected row as well as the list. A failed edit must not leak
+  // through an old reference when the next save or phone backup runs.
+  function draftSpend(entries, editing, fields, fixed) {
+    const { itemId, amount, note, date } = fields;
+    const next = entries.slice();
+    if (editing) {
+      const index = entries.findIndex(x => x.id === editing);
+      if (index < 0) return null;
+      const old = entries[index];
+      next[index] = { ...old, ...fields };
+      // Correcting only the date or note keeps a bill marked as paid.
+      if (old.itemId !== itemId || r2(old.amount) !== r2(amount)) delete next[index].via;
+      return { entries: next, message: 'Spend updated' };
+    }
+    // Logging the same tapped bill again moves the payment to its real day.
+    const index = fixed ? entries.findIndex(x => x.via === 'pay' && x.itemId === itemId
+      && r2(x.amount) === r2(amount) && x.date.slice(0, 7) === date.slice(0, 7)) : -1;
+    if (index >= 0) {
+      const old = entries[index];
+      next[index] = { ...old, date, note: note || old.note };
+      const action = old.date === date ? 'is already paid on' : 'payment moved to';
+      return { entries: next, message: `${itemName(itemId)} ${action} ${shortDate(date)}` };
+    }
+    const id = uid();
+    // Match normalize() so opening another tab leaves the saved bytes unchanged.
+    next.push({ id, ...fields, at: Date.now() });
+    return { entries: next, id };
+  }
+
+  function commitSpend(candidate) {
+    candidate.savedAt = Date.now();
+    if (!persistLocal(candidate)) return false;
+    S = candidate;
+    fellBack = false;
+    mirror({ force: true });
+    return true;
+  }
+
+  function spendError(message = 'Couldn’t save this spend. Your details are still here.') {
+    spendSession.failed = true;
+    spendSession.stale = message === planChanged;
+    $('#spendError').textContent = spendSession.stale
+      ? 'Your saved data changed. Cancel and reopen Ample to review it.' : message;
+    $('#fLend').hidden = $('#fDelete').hidden = true;
+    // Move focus before disabling a stale submit button. Keep note focus intact.
+    if (document.activeElement === document.body || (spendSession.stale && document.activeElement === $('#fSave'))) {
+      $('#sheetForm').focus({ preventScroll: true });
+    }
+    renderAmt(false);
+  }
+
   $('#sheetForm').addEventListener('submit', e => {
     e.preventDefault();
+    const session = spendSession;
+    if (!session || session.confirming || session.saving || session.stale) return;
     const amount = toNum(sh.amt);
     if (amount <= 0 || !sh.item) { const a = $('#fAmount'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake'); haptic(); return; }
-    const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date > maxDayISO() ? maxDayISO() : sh.date;
-    const existing = sh.editing && S.entries.find(x => x.id === sh.editing);
-    const before = JSON.stringify(S), monthBefore = viewMonth;
-    // Rent paid with one tap, then added again with its real date: the same payment, so it moves to that date.
-    let sameDay = false;
-    const tapped = !existing && fixedFor(itemOf(itemId) || {}, date.slice(0, 7))
-      && S.entries.find(x => x.via === 'pay' && x.itemId === itemId && r2(x.amount) === r2(amount) && x.date.slice(0, 7) === date.slice(0, 7));
-    if (existing) {
-      // Correcting only the date or note keeps a bill marked as paid.
-      if (existing.itemId !== itemId || r2(existing.amount) !== r2(amount)) delete existing.via;
-      Object.assign(existing, { itemId, amount, note, date });
-    } else if (tapped) { sameDay = tapped.date === date; tapped.date = date; if (note) tapped.note = note; }
-    else { const nid = uid(); S.entries.push({ id: nid, itemId, amount, note, date, at: Date.now() }); justAdded = { id: nid, itemId }; setTimeout(() => { justAdded = null; }, 2600); }
-    undoStack.push({ before, afterUndo: () => { viewMonth = monthBefore; } });
+    const problem = storageProblem(session.baseline);
+    if (problem) {
+      if (!nativeReady) reconcile();
+      return spendError(problem);
+    }
+    const itemId = sh.item, note = $('#fNote').value.trim(), date = sh.date;
+    if (!isDay(date) || date > maxDayISO()) return spendError('Check the date and try again.');
+    const fixed = fixedFor(itemOf(itemId) || {}, date.slice(0, 7));
+    const draft = draftSpend(S.entries, sh.editing, { itemId, amount, note, date }, fixed);
+    if (!draft || session.plan !== S) return spendError(planChanged);
+    const monthBefore = viewMonth;
+    let before;
+    try { before = JSON.stringify(S); } catch (e) { return spendError(); }
+    session.saving = true;
+    if (!commitSpend({ ...S, entries: draft.entries })) {
+      session.saving = false;
+      return spendError();
+    }
+    undoStack.push({ before, spend: true, afterUndo: () => { viewMonth = monthBefore; } });
     if (undoStack.length > 10) undoStack.shift();
-    save({ force: true });
+    if (draft.id) {
+      justAdded = { id: draft.id, itemId };
+      setTimeout(() => { if (justAdded?.id === draft.id) justAdded = null; }, 2600);
+    }
     haptic('MEDIUM');
-    closeSheet();
     if (!searchAll) viewMonth = date.slice(0, 7);
     // A new spend must be visible: drop a search or filter that would hide it.
-    if (!existing && (searchQ || filter !== 'all')) { searchQ = ''; filter = 'all'; }
+    if (!sh.editing && (searchQ || filter !== 'all')) { searchQ = ''; filter = 'all'; }
     render();
+    closeSheet();
+    if (draft.message) { showUndo(draft.message, true); return; }
     const lineNow = itemsFor(date.slice(0, 7)).find(x => x.id === itemId);
     const leftNow = lineNow && lineNow.planned > 0 && !lineNow.fixed ? lineNow.planned - (stats(date.slice(0, 7)).by[itemId] || 0) : null;
-    showUndo(existing ? 'Spend updated' : tapped ? (sameDay ? `${itemName(itemId)} is already paid on ${shortDate(date)}` : `${itemName(itemId)} payment moved to ${shortDate(date)}`) : `${inrX(amount)} added to ${itemName(itemId)}${leftNow === null ? '' : leftNow >= 0 ? `. ${inr(leftNow)} left` : `. ${inr(-leftNow)} over`}`, true);
+    showUndo(`${inrX(amount)} added to ${itemName(itemId)}${leftNow === null ? '' : leftNow >= 0 ? `. ${inr(leftNow)} left` : `. ${inr(-leftNow)} over`}`, true);
   });
 
   // Both phone sheets support the same drag gesture.
@@ -2204,7 +2336,7 @@
     grab.addEventListener('pointerup', end);
     grab.addEventListener('pointercancel', end);
   }
-  swipeToClose($('#sheetGrab'), sheet, closeSheet);
+  swipeToClose($('#sheetGrab'), sheet, dismissSpend);
 
   $('#fDate').addEventListener('change', e => {
     const v = e.target.value;
@@ -2220,16 +2352,17 @@
   $('#fSave').addEventListener('mousedown', e => { if (document.activeElement && document.activeElement.id === 'fNote') e.preventDefault(); });
 
   /* ================= toast ================= */
-  function toast(msg, ok, undo) {
+  function toast(msg, ok, undo, retry = false) {
     if (typeof ok === 'function') { undo = ok; ok = false; }
     const t = $('#toast');
     t.classList.toggle('ok', !!ok);
+    t.classList.toggle('retry', retry);
     if (ok) { t.classList.remove('show'); void t.offsetWidth; }
     undoFn = undo || null;
-    t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? '<button data-act="undo">Undo</button>' : '');
+    t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? `<button data-act="undo">${retry ? 'Try Undo again' : 'Undo'}</button>` : '');
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.classList.remove('show'); undoFn = null; }, undo ? 5000 : 2400);
+    if (!retry) toastTimer = setTimeout(() => { t.classList.remove('show'); undoFn = null; }, undo ? 5000 : 2400);
   }
   function withUndo(msg, change, afterUndo) {
     const before = JSON.stringify(S);
@@ -2240,11 +2373,29 @@
     showUndo(msg);
   }
   function showUndo(msg, ok) {
-    toast(msg, ok, () => {
-      const u = undoStack.pop(); if (!u) return;
-      S = JSON.parse(u.before); if (u.afterUndo) u.afterUndo(); save({ force: true }); render();
-      if (undoStack.length) setTimeout(() => showUndo('Undone. Undo again for the step before'), 50);
-    });
+    const baseline = localCopy;
+    const u = undoStack[undoStack.length - 1];
+    function undo() {
+      if (!u || u !== undoStack[undoStack.length - 1]) return;
+      const previous = JSON.parse(u.before);
+      if (u.spend) {
+        const problem = storageProblem(baseline);
+        if (problem === planChanged) { toast('Saved data changed. Reopen Ample before editing.'); return; }
+        if (problem || !commitSpend(previous)) {
+          toast(problem || 'Couldn’t undo. Changes are still saved.', false, undo, true);
+          return;
+        }
+      } else S = previous;
+      undoStack.pop();
+      if (u.afterUndo) u.afterUndo();
+      if (!u.spend) save({ force: true });
+      render();
+      const next = undoStack[undoStack.length - 1];
+      if (next) setTimeout(() => {
+        if (!spendSession && !undoFn && next === undoStack[undoStack.length - 1]) showUndo('Undone. Undo again for the step before');
+      }, 50);
+    }
+    toast(msg, ok, undo);
   }
 
   /* ================= actions ================= */
@@ -2257,6 +2408,7 @@
   function loadBackupStatus() {
     const el = $('#backupStatus');
     if (!el || !NB) return;
+    mirrorNotice();
     NB.status().then(r => {
       if (!el.isConnected) return;
       el.classList.remove('over-t');
@@ -2350,9 +2502,12 @@
     'lent-settled': () => { showSettled = !showSettled; render(); },
     prev: () => { if (viewMonth <= firstMonth()) return; viewMonth = addMonths(viewMonth, -1); selectedDow = -1; haptic(); render(true, -1); },
     next: () => { if (viewMonth < maxView()) { viewMonth = addMonths(viewMonth, 1); selectedDow = -1; haptic(); render(true, 1); } },
-    add: t => openSheet(t.dataset.item, null, toNum(t.dataset.amt || 0)),
-    edit: t => { const e = S.entries.find(x => x.id === t.dataset.id); if (e) openSheet(null, e); },
+    add: t => openSheet(t.dataset.item, null, toNum(t.dataset.amt || 0), t),
+    edit: t => { const e = S.entries.find(x => x.id === t.dataset.id); if (e) openSheet(null, e, null, t); },
     'sheet-close': () => closeSheet(),
+    'dismiss-spend': () => dismissSpend(),
+    'keep-spend': keepSpend,
+    'discard-spend': () => closeSheet(),
     'sheet-delete': () => {
       const id = sh.editing; closeSheet();
       if (id) { haptic('MEDIUM'); withUndo('Spend deleted', () => { S.entries = S.entries.filter(e => e.id !== id); }); }
@@ -2489,6 +2644,7 @@
       goalId = null;
       withUndo(`${g.name} deleted`, () => { S.goals = S.goals.filter(x => x.id !== g.id); S.invest.forEach(v => { if (v.goalId === g.id) v.goalId = null; }); }, () => { goalId = g.id; });
     },
+    'retry-mirror': () => { if (mirrorFailed) mirror({ retry: true }); },
     'backup-now': async t => {
       if (!NB) return;
       if (!nativeReady) { toast('Still checking the copy on this phone. Try again in a moment.'); reconcile(); return; }
@@ -2648,6 +2804,9 @@
   // Physical keyboard for the amount pad, Activity search, and interactive SVG charts
   document.addEventListener('keydown', e => {
     const ae = document.activeElement;
+    if (e.key === 'Enter' && e.repeat && (spendSession || ['add', 'edit', 'undo'].includes(ae?.dataset?.act))) {
+      e.preventDefault(); return;
+    }
     if (budget) {
       if (e.isComposing) return;
       if (e.key === 'Tab') {
@@ -2675,7 +2834,20 @@
       }
       return;
     }
-    if (e.key === 'Escape') { closeSheet(); return; }
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); dismissSpend(); return; }
+    if (e.key === 'Tab') {
+      // Leave the date input's native day/month/year navigation intact.
+      // WebKit can otherwise skip buttons entirely, including the retry action.
+      if (ae?.id === 'fDate') return;
+      const root = spendSession.confirming ? $('#sheetDiscard') : $('#sheetForm');
+      const controls = $$('button:enabled, input:enabled', root).filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+      const index = controls.indexOf(ae);
+      const target = e.shiftKey ? controls[index - 1] || controls[controls.length - 1] : controls[index + 1] || controls[0];
+      if (target) { e.preventDefault(); target.focus(); }
+      return;
+    }
+    if (spendSession.confirming) return;
     if (ae && (ae.id === 'fNote' || ae.id === 'fDate')) return;
     if (e.key === 'Enter' && ae && ae.tagName === 'BUTTON' && ae.type === 'button') return;
     if (/^[0-9.]$/.test(e.key)) { e.preventDefault(); pressKey(e.key); }
@@ -2709,7 +2881,7 @@
       const open = typing();
       if (open) { open.blur(); commitDue(open); return; }
       if (document.body.classList.contains('touring')) endTour();
-      else if (sheet.classList.contains('open')) closeSheet();
+      else if (sheet.classList.contains('open')) dismissSpend();
       else if (view === 'goals' && goalId) { goalId = null; render(true, -1); }
       else if (backTo && view === 'activity') go(backTo, true);
       else if (view === 'lent' && (lendForm || recvFor)) { lendForm = null; recvFor = null; render(); }
@@ -2722,6 +2894,7 @@
     App.getLaunchUrl().then(r => handleLink(r && r.url)).catch(() => {});
     App.addListener('resume', () => {
       const rolled = rollMonth();
+      if (spendSession) renderDate();
       if (rolled || (drawnOn !== todayISO() && !sheet.classList.contains('open'))) render();
       else if (view === 'plan') loadBackupStatus();
       if (!nativeReady) reconcile(); else autoBackup();
@@ -2733,6 +2906,12 @@
   let wide = matchMedia('(min-width: 960px)').matches;
   // Some keyboards shrink only the visual viewport, leaving fixed actions under the keys.
   const viewport = window.visualViewport;
+  function positionSheet() {
+    const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+    sheet.style.setProperty('--sheet-inset', inset + 'px');
+  }
+  viewport?.addEventListener('resize', positionSheet);
+  viewport?.addEventListener('scroll', positionSheet);
   function positionBudget() {
     if (!budget?.item) return;
     const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
@@ -2823,6 +3002,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && Date.now() - lastFlush > 1500) mirror();
     if (!document.hidden && rollMonth()) render();
+    if (!document.hidden && spendSession) renderDate();
     if (!document.hidden && budget) checkBudget();
   });
   window.addEventListener('storage', e => { if (budget && (!e.key || e.key === KEY)) checkBudget(); });
@@ -2951,6 +3131,7 @@
   const curTour = () => TOURS[tourName];
   const visibleEl = sel => [...document.querySelectorAll(sel)].find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; });
   function startTour(name = 'app') {
+    if (spendSession?.failed) return;
     tourName = name;
     const T = curTour();
     if (sheet.classList.contains('open')) closeSheet();
