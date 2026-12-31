@@ -44,6 +44,17 @@ Use **Plan → Backup → Save to Files** to keep a copy of the last saved plan.
 
 The iPhone importer accepts UTF-8 JSON up to 8 MiB, with a nesting limit of 64. The device also needs room for the saved plan. An invalid backup, unsupported version or a deposit that would change month stops the import. Keep the original file and check the phone’s date and time zone before retrying.
 
+## Add spend from the Home Screen
+
+Touch and hold the Ample icon, then choose **Add spend**. On a fresh install you can do this before the first ordinary launch. The shortcut opens a draft and waits for you to tap Add. If the phone copy cannot be read, use **Retry phone check**. After recovery, choose Add spend again.
+
+The [shortcut tests](../tests/iphone-quick-action.test.js) exercise delivery through the simulated Capacitor listener. To check the actual iPhone menu, use a disposable installation with fictional data.
+
+1. Install the app, return to the Home Screen and use the shortcut with Ample terminated. Check that the form uses the recovered categories. Cancel, then open the icon normally. The form should stay closed.
+2. Leave Ample on Activity and return to the Home Screen. Use the shortcut, enter an amount and a note, then return to the Home Screen and use it again. Confirm that the draft is unchanged. Save once and relaunch. Check for one matching row in Activity.
+3. Repeat during a budget edit and a backup review. Closing the budget preview should open one form. Cancelling the backup review should leave the form closed.
+4. With a test installation whose recovery copy cannot be read, trigger the shortcut. Confirm **Retry phone check** is accessible. Restore the fixture and retry. Only a new shortcut should open a form.
+
 ## Check expense entry
 
 On a compact iPhone, scroll the category and date area to reach the note when many categories are visible. **Done** dismisses the note keyboard and keeps the draft. Use the button below the keypad to save. After a failed save, **Cancel** offers **Keep editing** and **Discard**.
