@@ -198,6 +198,96 @@
     return s;
   }
 
+  // Files and pasted backups share the same checks. Unlike startup recovery,
+  // an explicit replacement must stop if repairing a row would lose data.
+  const IPHONE_BACKUP_BYTES = 8 * 1024 * 1024;
+  function inspectIPhoneBackup(raw, info = {}) {
+    const invalid = () => { throw Error('invalid'); };
+    const record = v => v && typeof v === 'object' && !Array.isArray(v);
+    const timestamp = n => Number.isSafeInteger(n) && n >= 0 && Number.isFinite(new Date(n).getTime());
+    if (typeof raw !== 'string') invalid();
+    if (raw.length > IPHONE_BACKUP_BYTES || new TextEncoder().encode(raw).length > IPHONE_BACKUP_BYTES) throw Error('size');
+    // Bound nesting before parsing. Delimiters inside quoted notes are text.
+    for (let i = 0, depth = 0, quoted = false; i < raw.length; i++) {
+      const c = raw[i];
+      if (quoted && c === '\\') i++;
+      else if (c === '"') quoted = !quoted;
+      else if (!quoted && (c === '{' || c === '[')) { if (++depth > 64) invalid(); }
+      else if (!quoted && (c === '}' || c === ']')) depth--;
+    }
+
+    let source;
+    try { source = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { invalid(); }
+    if (!record(source) || !Number.isInteger(source.version)) invalid();
+    const version = source.version;
+    if (version !== 1 && version !== 2) throw Error('version');
+    if (!valid(source) || (source.created !== undefined && !isMonth(source.created)) ||
+        (source.savedAt !== undefined && !timestamp(source.savedAt))) invalid();
+    if (version === 1) {
+      const { goal, fund, goals } = source;
+      if (!record(goal) || !Number.isFinite(goal.price) || !record(fund) ||
+          (source.goalSet !== undefined && typeof source.goalSet !== 'boolean') ||
+          (goal.target !== undefined && !isMonth(goal.target)) ||
+          (fund.start !== undefined && (!Number.isFinite(fund.start) || fund.start < 0)) ||
+          (goals !== undefined && (!Array.isArray(goals) || goals.length))) invalid();
+    }
+
+    // migrate changes the envelope. normalize rebuilds its arrays and records,
+    // so a shallow copy keeps the originals available for comparison.
+    let plan;
+    try { plan = normalize({ ...migrate(source) }); } catch { invalid(); }
+    const links = new Set(['id', 'itemId', 'invId', 'goalId', 'to']);
+    function checkRows(before, after, key) {
+      if (before === undefined) return;
+      if (!Array.isArray(before) || (before.length && before.length !== after.length)) invalid();
+      const history = key === 'hist' || key === 'fhist';
+      if (history || key === 'incomes') {
+        const value = key === 'fhist' ? 'fixed' : 'amount';
+        if (!before.every(r => record(r) && isMonth(r.from) && r[value] !== undefined)) invalid();
+        if (history) before.sort((a, b) => a.from.localeCompare(b.from));
+      }
+      const ids = new Set();
+      before.forEach((row, i) => {
+        const normalized = after[i];
+        if (!record(row)) invalid();
+        // These rows can otherwise acquire an ID and a zero balance from
+        // nothing. Older lines can carry a single amount instead of history.
+        if (key === 'items' && row.planned === undefined && !row.hist?.length) invalid();
+        if (key === 'sources' && !row.hist?.length) invalid();
+        if (key === 'invest' && row.base === undefined && row.monthly === undefined && !row.hist?.length) invalid();
+        if (key === 'goals' && row.price === undefined && row.start === undefined && row.monthly === undefined && !row.moves?.length) invalid();
+        if (normalized.id !== undefined) {
+          if (!normalized.id || normalized.id in Object.prototype || ids.has(normalized.id)) invalid();
+          ids.add(normalized.id);
+        }
+        if (key === 'contribs' && !normalized.invId) invalid();
+        if (key === 'invest' && !row.hist?.length && row.monthly !== undefined && row.monthly !== normalized.hist[0].amount) invalid();
+        for (const field of Object.keys(normalized)) {
+          const expected = row[field], actual = normalized[field];
+          if (expected === undefined) continue; // Defaults in older backups.
+          if (Array.isArray(actual)) {
+            checkRows(expected, actual, field);
+          } else if (field === 'once') {
+            if (!record(expected) || Object.keys(expected).some(k => expected[k] !== actual[k])) invalid();
+          } else {
+            const link = links.has(field) || (key === 'loans' && field === 'from');
+            const value = link && Number.isSafeInteger(expected) ? String(expected) : expected;
+            if (field === 'month' && isMonth(value) && value !== actual) throw Error('month');
+            if (field === 'kind' && typeof value === 'string' && value in Object.prototype) invalid();
+            if ((field === 'at' || field === 'baseAt') && !timestamp(value)) invalid();
+            if (value !== actual) invalid();
+          }
+        }
+        if (row.via !== undefined && row.via !== normalized.via) invalid();
+      });
+    }
+    for (const key of ['items', 'entries', 'goals', 'incomes', 'sources', 'invest', 'contribs', 'loans']) {
+      checkRows(source[key], plan[key], key);
+    }
+    info.version = version;
+    return plan;
+  }
+
   let fellBack = false;
   // Preserve the exact bytes read even if the startup normalization write fails.
   // A new installation has no key, while an unreadable record still occupies it.
@@ -256,12 +346,19 @@
   }
   let mirrorT, nativeReady = !required;
   let mirrorAttempt = 0, mirrorFailed = false;
+  // A restore may intentionally clear a collection. Keep its original private
+  // bytes until the copy succeeds or another local edit supersedes it.
+  let pendingPhoneWrite = null, copyRetry = null;
   function mirrorNotice() {
     const el = $('#mirrorStatus');
     if (!el) return;
     el.hidden = !mirrorFailed;
     el.innerHTML = mirrorFailed
       ? 'Couldn’t update the phone copy. <button class="link" data-act="retry-mirror">Retry phone copy</button>' : '';
+    if (mirrorFailed && copyRetry?.protected) {
+      el.innerHTML += 'The previous copy has records your current plan leaves out. ' +
+        '<button class="link" data-act="replace-phone-copy">Replace phone copy with current plan</button>';
+    }
   }
   function mirror(opts = {}) {
     if (!NB || !nativeReady || fellBack) return;
@@ -282,23 +379,55 @@
         // Replay the original bytes for that exact plan so the native store
         // can still detect a different file at the same revision.
         const copy = initialIPhoneCopy?.normalized === json ? initialIPhoneCopy.original : json;
-        const result = await NB.saveState({ json: copy, force: !!opts.force });
-        written = result?.written !== false;
+        const request = { json: copy, force: !!opts.force };
+        if (copyRetry && copyRetry.baseline === json) request.expectedJSON = copyRetry.expected;
+        const result = await NB.saveState(request);
+        written = requiresIPhoneCopy ? result?.written === true : result?.written !== false;
+        if (requiresIPhoneCopy && result?.written === false && opts.retry && attempt === mirrorAttempt) {
+          // A callback may have been lost, or a restart may have cleared the
+          // in-memory retry. Never promise a forced retry for an unknown revision.
+          const previous = phoneJSON(await NB.loadState());
+          if (attempt !== mirrorAttempt || localCopy !== json) return;
+          if (previous === copy) written = true;
+          else if (previous !== null && (!copyRetry || previous === copyRetry.expected)) {
+            const old = JSON.parse(previous);
+            if (valid(old) && (old.savedAt ?? 0) < S.savedAt) {
+              copyRetry = { baseline: json, expected: previous, protected: true };
+            }
+          }
+        }
+        if (attempt === mirrorAttempt && written) copyRetry = null;
       } catch (e) { /* a bridge failure does not undo a successful local save */ }
       if (attempt !== mirrorAttempt) return;
       mirrorFailed = !written;
       mirrorNotice();
     };
-    if (opts.soft) mirrorT = setTimeout(send, 500); else send();
+    const start = () => {
+      mirrorT = null;
+      const write = send();
+      if (requiresIPhoneCopy) pendingPhoneWrite = write;
+    };
+    if (opts.soft) mirrorT = setTimeout(start, 500); else start();
   }
   function persistLocal(state = S) {
+    let json;
     try {
-      const json = JSON.stringify(state);
+      json = JSON.stringify(state);
       localStorage.setItem(KEY, json);
-      localCopy = json;
-      if (initialIPhoneCopy && initialIPhoneCopy.normalized !== json) initialIPhoneCopy = null;
-      return true;
     } catch (e) { return false; }
+    localCopy = json;
+    if (initialIPhoneCopy && initialIPhoneCopy.normalized !== json) initialIPhoneCopy = null;
+    if (copyRetry && copyRetry.baseline !== json) copyRetry = null;
+    // Inline edits can change the plan without rendering the whole screen.
+    if (fileUndo && fileUndo.baseline !== json) {
+      fileUndo = null;
+      $('#fileUndo')?.remove();
+    }
+    if (fileReview && fileReview.baseline !== json) {
+      fileReview = null;
+      $('#fileReviewPanel')?.remove();
+    }
+    return true;
   }
   function save(opts = {}) {
     // Undo steps are whole snapshots: a change that is not one of them ends them, so Undo can never wipe it.
@@ -309,6 +438,7 @@
     mirror(opts);
   }
 
+  let fileJob = null, fileSelection = null, fileReview = null, fileUndo = null;
   let S = load();
   const bootFellBack = fellBack;      // decided once at start, before any save can change it
   const bootAt = Date.now();
@@ -1181,6 +1311,7 @@
       <section class="section rv" style="--i:4">
         <div class="sec-head"><h2>Backup</h2></div>
         <div class="pane">
+          ${requiresIPhoneCopy ? iPhoneBackupPanel() : `
           ${datedBackups
             ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Ample backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Ample</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
                <p class="muted" id="backupStatus" style="font-size:14px;margin-bottom:14px">Checking the last backup...</p>`
@@ -1197,6 +1328,7 @@
             <button class="secondary" data-act="copy-backup">Copy backup</button>
           </div>
           <p class="muted" id="restoreHint" style="font-size:12.5px;margin-top:8px">${datedBackups ? 'In the file picker, open the menu and go to Documents, then Ample. Backups from before the rename are in Documents, then Nest.' : 'Choose an Ample backup file to review before restoring.'}</p>
+          `}
           <details class="paste-restore"><summary class="muted" style="font-size:13px;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
             <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text" style="margin-top:10px"></textarea>
             <button class="secondary" data-act="restore" style="margin-top:8px">Restore</button>
@@ -2068,6 +2200,7 @@
   const PAGES = { home: viewHome, activity: viewActivity, insights: viewInsights, goals: viewGoals, lent: viewLent, plan: viewPlan };
   let drawnOn = '';
   function render(enter = false, dir = 0) {
+    if (view !== 'plan') fileJob = fileSelection = fileReview = null;
     drawnOn = todayISO();
     renderNav();
     document.body.dataset.view = view;
@@ -2545,7 +2678,216 @@
       if (r && r.last && Date.now() - r.last > 36 * 3600e3) { el.classList.add('over-t'); el.innerHTML += '. That is over a day and a half ago: if this keeps happening, set Ample to "No restrictions" in the phone\'s battery settings.'; }
     }).catch(() => { el.textContent = 'Could not read the backup status.'; });
   }
-  // Restores are checked and shown first, and the current data is backed up before it is replaced.
+  /* ================= iPhone Files ================= */
+  function filesPlugin() {
+    try {
+      if (requiresIPhoneCopy && Cap.isPluginAvailable?.('AmpleFiles')) {
+        return Cap.Plugins?.AmpleFiles || Cap.registerPlugin?.('AmpleFiles');
+      }
+    } catch { /* Copy and paste are still available. */ }
+  }
+  function iPhoneBackupPanel() {
+    const files = filesPlugin();
+    const saveFile = typeof files?.exportFile === 'function';
+    const loadFile = typeof files?.importFile === 'function';
+    return `<div class="phone-files">
+      <p id="fileHint">Keep a copy before deleting Ample. Backups include financial details in plain text.${saveFile ? ' Your Files provider may sync them.' : ''}</p>
+      <div id="mirrorStatus" role="status" hidden></div>
+      ${unreadableRaw() ? '<p role="alert">Some saved data could not be read. The original copy has been kept.</p>' : ''}
+      ${fileReview ? reviewPanel(fileReview) : ''}
+      ${fileUndo && !fileReview ? '<div id="fileUndo" class="restore-confirm"><b>Backup restored</b><button class="link" data-act="undo-restore">Undo restore</button></div>' : ''}
+      <p id="fileStatus" role="status" aria-live="polite" aria-atomic="true"></p>
+      <div class="backup-actions">
+        ${saveFile ? '<button class="primary" data-act="save-file" aria-describedby="fileHint">Save to Files</button>' : ''}
+        <button class="secondary" data-act="restore-file">${loadFile ? 'Restore from Files' : 'Restore from a file'}</button>
+        <button class="link" data-act="copy-backup" aria-describedby="fileHint">Copy backup</button>
+      </div>
+    </div>`;
+  }
+  function reviewPanel({ plan, version }) {
+    const empty = ![plan.entries, plan.items, plan.goals, plan.sources, plan.invest, plan.contribs, plan.loans].some(rows => rows.length);
+    const row = (label, key) => `<tr><th scope="row">${label}</th><td>${S[key].length}</td><td>${plan[key].length}</td></tr>`;
+    return `<div class="restore-confirm" id="fileReviewPanel">
+      <h3 id="fileReview" tabindex="-1">Review backup</h3>
+      ${plan.savedAt ? `<p>Saved ${esc(new Date(plan.savedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }))}</p>` : ''}
+      ${version === 1 ? '<p>Ample will convert this older backup to the current format.</p>' : ''}
+      <table aria-label="Compare plans"><thead><tr><td></td><th scope="col">Now</th><th scope="col">Backup</th></tr></thead>
+        <tbody>${row('Spends', 'entries')}${row('Budget lines', 'items')}${row('Goals', 'goals')}</tbody></table>
+      ${empty ? '<p><b>This backup is empty.</b></p>' : ''}
+      <p id="replaceHint">Replace removes your current plan. Save a separate copy first.</p>
+      <div class="backup-actions"><button class="secondary" data-act="restore-cancel">Cancel</button>
+        <button class="primary" data-act="restore-confirm" aria-describedby="replaceHint">Replace</button></div>
+    </div>`;
+  }
+  function fileMessage(text, trigger) {
+    const status = $('#fileStatus');
+    if (status) status.textContent = text;
+    if (!trigger) return;
+    const control = $(`[data-act="${trigger}"]`);
+    const details = control?.closest?.('details');
+    if (details) details.open = true;
+    control?.focus({ preventScroll: true });
+    control?.scrollIntoView({ block: 'center' });
+  }
+  function canTransfer(baseline, exporting = false) {
+    let problem = storageProblem(baseline);
+    if (fellBack && unreadableRaw()) problem = 'Could not read the saved plan. Keep the original and check the phone copy before transferring.';
+    try {
+      if (!problem && !(fellBack && baseline === null) && JSON.stringify(S) !== baseline) problem = planChanged;
+    } catch { problem = 'Could not read the current plan.'; }
+    if (!problem && exporting && !baseline) problem = 'Save a plan before making a backup.';
+    if (problem) {
+      if (fileReview && problem === planChanged) { fileReview = null; render(); }
+      fileMessage(problem);
+    }
+    return !problem;
+  }
+  function inspectTransfer(raw, trigger) {
+    if (fileJob || view !== 'plan') return;
+    fileSelection = null;
+    if (fileReview) { fileReview = null; render(); }
+    if (!canTransfer(localCopy)) return;
+    try {
+      const info = {};
+      const plan = inspectIPhoneBackup(raw, info);
+      fileReview = { plan, trigger, version: info.version, baseline: localCopy, month: thisMonth() };
+      render();
+      const heading = $('#fileReview');
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: 'start' });
+    } catch (err) {
+      const reason = {
+        size: 'Choose a backup of 8 MiB or less.',
+        version: 'This backup needs a different version of Ample.',
+        month: 'A deposit falls in a future month. Check the date and time zone on this phone.'
+      };
+      fileMessage(reason[err.message] || 'Could not verify this backup. Check the original and try again.', trigger);
+    }
+  }
+  async function openFiles(method) {
+    const files = filesPlugin();
+    if (fileJob || view !== 'plan') return;
+    fileSelection = null;
+    const exporting = method === 'exportFile';
+    const trigger = exporting ? 'save-file' : 'restore-file';
+    if (!exporting && fileReview) { fileReview = null; render(); }
+    const baseline = localCopy;
+    if (!canTransfer(baseline, exporting)) return;
+    if (typeof files?.[method] !== 'function') {
+      if (exporting) fileMessage('Files is unavailable. Try Copy backup.', trigger);
+      else {
+        fileSelection = { baseline };
+        const input = $('#restoreFile');
+        input.value = '';
+        input.click();
+      }
+      return;
+    }
+    if (exporting && new TextEncoder().encode(baseline).length > IPHONE_BACKUP_BYTES) {
+      fileMessage('This plan exceeds the 8 MiB Files limit.', trigger);
+      return;
+    }
+    const job = fileJob = {};
+    fileMessage('Opening Files…');
+    try {
+      const result = await files[method](exporting ? { json: baseline } : {});
+      if (fileJob !== job) return;
+      fileJob = null;
+      if (result?.cancelled === true) fileMessage('Cancelled. Your plan is unchanged.', trigger);
+      else if (result?.cancelled !== false) fileMessage('Files did not finish. Please try again.', trigger);
+      else if (exporting) fileMessage('Backup saved to Files.', trigger);
+      else if (canTransfer(baseline)) inspectTransfer(result.json, trigger);
+    } catch (err) {
+      if (fileJob !== job) return;
+      fileJob = null;
+      fileMessage(err?.code === 'TOO_LARGE' ? 'Choose a backup of 8 MiB or less.'
+        : 'Could not ' + (exporting ? 'save' : 'open') + ' that file. Try another location.', trigger);
+    }
+  }
+  // Keep the manual input when the native picker isn't registered. Bind the
+  // selected file to the saved plan at launch, just like the native path.
+  async function readManualFile(file) {
+    const selection = fileSelection;
+    if (!selection) return;
+    if (file.size > IPHONE_BACKUP_BYTES) return fileMessage('Choose a backup of 8 MiB or less.', 'restore-file');
+    try {
+      const bytes = await file.arrayBuffer();
+      if (fileSelection === selection && canTransfer(selection.baseline)) {
+        inspectTransfer(new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'restore-file');
+      }
+    } catch {
+      if (fileSelection === selection) fileMessage('Could not read that file.', 'restore-file');
+    }
+  }
+  function phoneJSON(result) {
+    if (result && typeof result === 'object' && !Array.isArray(result)) {
+      if (!Object.keys(result).length) return null;
+      if (typeof result.json === 'string') return result.json;
+    }
+    throw Error('Invalid phone response');
+  }
+  // Each confirmation belongs to a single review. Switching tabs or cancelling
+  // invalidates the token, even if Files or a phone read completes much later.
+  async function checkPhoneCopy(review, action) {
+    if (fileJob || view !== 'plan') return;
+    const job = fileJob = {};
+    const { baseline } = review;
+    const current = () => fileJob === job && canTransfer(baseline);
+    try {
+      if (!current()) return;
+      if (mirrorT) mirror();
+      await pendingPhoneWrite;
+      if (!current()) return;
+      const result = await NB.loadState();
+      if (!current()) return;
+      const expected = initialIPhoneCopy?.normalized === baseline ? initialIPhoneCopy.original : baseline;
+      const previous = phoneJSON(result);
+      // Undo remains available if the preceding local replacement succeeded
+      // but the phone still holds the exact pre-replacement file.
+      const retrying = action !== 'replace' && copyRetry?.baseline === baseline && previous === copyRetry.expected;
+      if (previous !== expected && !retrying) {
+        if (fileReview) { fileReview = null; render(); }
+        fileMessage('The phone copy changed. Reopen Ample to check your plan.');
+        return;
+      }
+      if (action === 'retry') {
+        if (review === copyRetry) mirror({ retry: true, force: true });
+        return;
+      }
+      if (action === 'replace' && review.month !== thisMonth()) {
+        fileReview = null;
+        render();
+        fileMessage('The month changed. Review the backup again.');
+        return;
+      }
+      const replacing = action === 'replace';
+      const before = S;
+      const next = { ...review.plan, savedAt: editTime() };
+      if (!persistLocal(next)) {
+        fileMessage('Could not save. Free up space and try again. Your plan is unchanged.');
+        return;
+      }
+      S = next;
+      fellBack = false;
+      goalId = null;
+      viewMonth = thisMonth();
+      undoStack.length = 0;
+      undoFn = null;
+      $('#toast').classList.remove('show');
+      fileReview = null;
+      fileUndo = replacing ? { plan: before, baseline: localCopy } : null;
+      copyRetry = { expected: previous, baseline: localCopy };
+      mirror({ force: true });
+      render();
+      fileMessage(replacing ? 'Plan replaced on this iPhone.' : 'Previous plan restored.', replacing ? 'undo-restore' : 'restore-file');
+    } catch {
+      if (fileJob === job) fileMessage('Could not check the phone copy. Try again.');
+    } finally {
+      if (fileJob === job) fileJob = null;
+    }
+  }
+
+  // Browser and Android restores retain their original confirmation and snapshot.
   let pendingRestore = null;
   const unreadableRaw = () => { try { return localStorage.getItem(KEY + '.unreadable'); } catch (e) { return null; } };
   function restoreFrom(raw) {
@@ -2783,6 +3125,9 @@
     },
     'retry-recovery': () => reconcile(),
     'retry-mirror': () => { if (mirrorFailed) mirror({ retry: true }); },
+    'replace-phone-copy': () => { if (copyRetry?.protected) checkPhoneCopy(copyRetry, 'retry'); },
+    'save-file': () => openFiles('exportFile'),
+    'undo-restore': () => { if (fileUndo) checkPhoneCopy(fileUndo, 'undo'); },
     'backup-now': async t => {
       if (!datedBackups) return;
       if (!nativeReady) { toast('Still checking the copy on this phone. Try again in a moment.'); reconcile(); return; }
@@ -2791,15 +3136,28 @@
       catch (e) { toast('Backup failed. Try again.'); }
       t.disabled = false; t.textContent = 'Back up now';
     },
-    'restore-file': () => { const i = $('#restoreFile'); if (i) { i.value = ''; i.click(); } },
+    'restore-file': () => {
+      if (requiresIPhoneCopy) return openFiles('importFile');
+      const i = $('#restoreFile'); if (i) { i.value = ''; i.click(); }
+    },
     'restore-confirm': async () => {
+      if (requiresIPhoneCopy) return fileReview && checkPhoneCopy(fileReview, 'replace');
       if (!pendingRestore) return;
       const next = pendingRestore; pendingRestore = null;
       await snapshot();
       goalId = null;
       withUndo('Backup restored', () => { S = next; viewMonth = thisMonth(); try { localStorage.removeItem(KEY + '.unreadable'); } catch (e) { /* ignore */ } });
     },
-    'restore-cancel': () => { pendingRestore = null; render(); },
+    'restore-cancel': () => {
+      if (requiresIPhoneCopy) {
+        const trigger = fileReview?.trigger;
+        fileJob = fileReview = null;
+        render();
+        fileMessage('Restore cancelled. Your plan is unchanged.', trigger);
+        return;
+      }
+      pendingRestore = null; render();
+    },
     'restore-unreadable': () => { const raw = unreadableRaw(); if (raw) restoreFrom(raw); },
     toggle: t => {
       const k = t.dataset.key; open[k] = !open[k];
@@ -2842,7 +3200,8 @@
     },
     'del-income': t => withUndo('Salary line removed', () => { S.incomes = S.incomes.filter(r => r.from !== t.dataset.from); }),
     'copy-backup': async () => {
-      const text = JSON.stringify(S);
+      if (requiresIPhoneCopy && !canTransfer(localCopy, true)) return;
+      const text = requiresIPhoneCopy ? localCopy : JSON.stringify(S);
       try { await navigator.clipboard.writeText(text); toast('Backup copied. Paste it somewhere safe.'); }
       catch (e) {
         const ta = $('#backupText'), det = ta && ta.closest('details');
@@ -2852,8 +3211,9 @@
       }
     },
     restore: () => {
-      const raw = $('#backupText').value.trim();
+      const raw = requiresIPhoneCopy ? $('#backupText').value : $('#backupText').value.trim();
       if (!raw) { toast('Paste a backup into the box first'); $('#backupText').focus(); return; }
+      if (requiresIPhoneCopy) return inspectTransfer(raw, 'restore');
       restoreFrom(raw);
     },
     reset: t => {
@@ -3131,6 +3491,7 @@
   });
   document.addEventListener('change', e => {
     if (e.target.id !== 'restoreFile' || !e.target.files || !e.target.files[0]) return;
+    if (requiresIPhoneCopy) return readManualFile(e.target.files[0]);
     const r = new FileReader();
     r.onload = () => restoreFrom(String(r.result || ''));
     r.onerror = () => toast('Could not read that file');

@@ -20,13 +20,31 @@ public final class AmpleStore: Sendable {
         }
     }
 
+    public enum ExpectedCopy: Sendable {
+        case any, missing, snapshot(String)
+    }
+
     /// A false result means the existing copy was protected. The caller can report
     /// this without repeating an already committed expense.
-    public func saveState(json: String, force: Bool) throws -> Bool {
+    public func saveState(json: String, force: Bool, expecting: ExpectedCopy = .any) throws -> Bool {
         let candidate = try Snapshot(json)
         return try Self.lock.withLock {
-            if let previous = try read() {
-                if previous.json.utf8.elementsEqual(json.utf8) { return true }
+            let previous = try read()
+            // A lost acknowledgement can replay an already committed replacement.
+            // Identical UTF-8 needs no write. An explicit absence check stays strict.
+            if let previous, previous.json.utf8.elementsEqual(json.utf8) {
+                if case .missing = expecting { return false }
+                return true
+            }
+            // Replace and Undo may clear rows. Even a forced write must still
+            // refer to the exact private copy that the user reviewed.
+            switch expecting {
+            case .any: break
+            case .missing: guard previous == nil else { return false }
+            case .snapshot(let expected):
+                guard previous?.json.utf8.elementsEqual(expected.utf8) == true else { return false }
+            }
+            if let previous {
                 // A v1 migration preserves the original timestamp. A distinct
                 // same-version payload with the same timestamp has no clear winner.
                 guard candidate.version >= previous.version,

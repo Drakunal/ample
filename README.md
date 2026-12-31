@@ -51,15 +51,19 @@ To hear about new versions, add `https://github.com/Drakunal/ample` to [Obtainiu
 
 ## Privacy and backups
 
-Everything is stored on your phone, and Ample itself uploads nothing. If you have Google's phone backup turned on, Android may include Ample's data in it, as it does for other apps.
+Ample stores your plan on your device and uploads nothing. Backups contain financial details in plain text. Keep them somewhere private and never attach them to an issue.
 
-Ample schedules an automatic backup check about every 12 hours. If nothing has changed and the last file is still there, it skips the duplicate. Ample keeps the latest 30 backups plus the first of each month in `Documents/Ample`. Restore a copy from **Plan → Backup**.
+- **Android** checks for changes about every 12 hours. If the last file still exists and nothing has changed, Ample skips the duplicate. It keeps the latest 30 backups plus the first of each month in `Documents/Ample`. Android may also include app data in Google’s device backup if enabled.
+- **iPhone development build** offers manual **Save to Files** and **Restore from Files** in **Plan → Backup**. Save a separate copy before deleting the app. A destination such as iCloud Drive may sync the file to other devices.
+- **Browser** users can copy a backup or restore a file or pasted text in **Plan → Backup**.
+
+To move a plan, keep the original backup until you have reviewed the replacement and reopened the app. The [iPhone guide](ios/README.md#move-a-plan-through-files) covers file limits, previews and Undo.
 
 Keep a separate backup before moving to an older version. Versions before [scheduled changes were protected](https://github.com/Drakunal/ample/pull/5) can drop next month’s amounts when you edit this month’s plan.
 
 ## Development
 
-Ample is plain HTML, CSS and JavaScript with no framework, wrapped for Android with [Capacitor](https://capacitorjs.com).
+Ample is plain HTML, CSS and JavaScript with no framework. [Capacitor](https://capacitorjs.com) wraps the same app for Android and the [iPhone development target](ios/README.md).
 
 ```bash
 npm install
@@ -71,6 +75,7 @@ npx cap sync android   # copy the web app into the Android project
 | --- | --- |
 | `www/` | The app itself |
 | `android/` | The Android project: backups, shortcut and Quick Settings tile |
+| `ios/` and `ios-support/` | The iPhone project, Files picker and private storage |
 | `design/` | Icon source files |
 
 Every push to `main` builds a signed APK with GitHub Actions and publishes it as a release. A fork needs its own signing key in the `NEST_KEYSTORE_B64` and `NEST_KEYSTORE_PASSWORD` repository secrets.

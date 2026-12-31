@@ -681,6 +681,18 @@ input[type="month"] { font-size: 14px; padding-left: 10px; padding-right: 8px; m
 .restore-confirm { padding: 14px 16px; border-radius: var(--r-s); background: var(--accent-soft); margin-bottom: 14px; }
 .restore-confirm p { font-size: 14px; color: var(--ink-2); margin-bottom: 12px; }
 .restore-confirm b { color: var(--ink); }
+.phone-files { overflow-wrap: anywhere; }
+.phone-files p { font-size: 14px; color: var(--ink-2); margin-bottom: 12px; }
+.phone-files .backup-actions { margin-bottom: 0; }
+.phone-files .backup-actions > button { flex: 1 1 120px; padding: 8px 12px; }
+.phone-files .link { display: block; }
+.phone-files #fileStatus:empty { margin: 0; }
+.phone-files #fileStatus:not(:empty) { color: var(--ink); font-weight: 560; }
+.phone-files h3 { font-size: 17px; margin-bottom: 8px; scroll-margin-top: calc(var(--sat) + 36px); }
+.phone-files table { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+.phone-files th, .phone-files td { border-bottom: 1px solid var(--line); padding: 7px 2px; }
+.phone-files th[scope="row"] { font-weight: 450; text-align: left; }
+.phone-files + .paste-restore summary { min-height: 44px; padding-top: 10px; }
 .danger-zone .pane { box-shadow: 0 0 0 1px var(--line); }
 
 /* Sheet: focusable panel, nudge on an empty amount */
