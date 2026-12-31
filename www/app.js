@@ -222,10 +222,28 @@
     return defaults();
   }
 
-  // On the phone, every save is also mirrored to a file that the twice-daily backup copies.
+  // The private recovery copy and Android's dated exports are separate features.
   const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
-  const NB = native ? (Cap.registerPlugin ? Cap.registerPlugin('NestBackup') : Cap.Plugins && Cap.Plugins.NestBackup) : null;
-  let mirrorT, nativeReady = !NB;   // nothing is pushed to the phone copy until it has been compared on start
+  const platform = native ? Cap.getPlatform?.() : 'web';
+  const android = platform === 'android' || (native && !platform); // older Android bridges omit getPlatform
+  function phoneStorage() {
+    if (!native) return {};
+    try {
+      // registerPlugin can return a proxy even when no implementation exists.
+      const available = Cap.isPluginAvailable?.('NestBackup');
+      const store = available === false ? null : Cap.Plugins?.NestBackup ||
+        (available || android ? Cap.registerPlugin?.('NestBackup') : null);
+      const required = platform === 'android' || available || !!store;
+      const recovery = typeof store?.loadState === 'function' && typeof store.saveState === 'function' ? store : null;
+      const dated = android && !!recovery && typeof store.status === 'function' && typeof store.backupNow === 'function';
+      return { required, recovery, dated };
+    } catch {
+      // A broken bridge might still have an existing file. Protect it.
+      return { required: true };
+    }
+  }
+  let { required, recovery: NB, dated: datedBackups } = phoneStorage();
+  let mirrorT, nativeReady = !required;
   let mirrorAttempt = 0, mirrorFailed = false;
   function mirrorNotice() {
     const el = $('#mirrorStatus');
@@ -1147,22 +1165,22 @@
       <section class="section rv" style="--i:4">
         <div class="sec-head"><h2>Backup</h2></div>
         <div class="pane">
-          ${native
+          ${datedBackups
             ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Ample backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Ample</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
-               <div id="mirrorStatus" role="status" hidden></div>
                <p class="muted" id="backupStatus" style="font-size:14px;margin-bottom:14px">Checking the last backup...</p>`
-            : `<p class="muted" style="font-size:14px;margin-bottom:14px">In the phone app, backups happen by themselves twice a day. Here you can copy one or restore from a file.</p>`}
+            : `<p class="muted" style="font-size:14px;margin-bottom:14px">Your data stays ${native ? 'on this device' : 'in this browser'}. Copy a backup to keep separately, or restore from a file.</p>`}
+          ${NB ? '<div id="mirrorStatus" role="status" hidden></div>' : ''}
           ${unreadableRaw() ? `<div class="restore-confirm" role="alert"><p><b>Some saved data could not be read.</b> A copy was kept. You can try to load it; anything unusable in it is skipped.</p><div class="backup-actions"><button class="secondary" data-act="restore-unreadable">Try to load it</button></div></div>` : ''}
           ${pendingRestore ? `<div class="restore-confirm" role="alert">
               <p><b>Replace everything with this backup?</b> It has ${plural(pendingRestore.entries.length, 'spend')}, ${plural(pendingRestore.goals.length, 'goal')} and ${plural(pendingRestore.items.length, 'budget line')}${pendingRestore.savedAt ? `, saved ${esc(relDay(isoOf(new Date(pendingRestore.savedAt))))}` : ''}. You now have ${plural(S.entries.length, 'spend')} and ${plural(S.goals.length, 'goal')}.</p>
               <div class="backup-actions"><button class="primary" data-act="restore-confirm">Replace</button><button class="secondary" data-act="restore-cancel">Cancel</button></div>
             </div>` : ''}
           <div class="backup-actions">
-            ${native ? '<button class="primary" data-act="backup-now">Back up now</button>' : ''}
+            ${datedBackups ? '<button class="primary" data-act="backup-now">Back up now</button>' : ''}
             <button class="secondary" data-act="restore-file" aria-describedby="restoreHint">Restore from a file</button>
             <button class="secondary" data-act="copy-backup">Copy backup</button>
           </div>
-          <p class="muted" id="restoreHint" style="font-size:12.5px;margin-top:8px">${native ? 'In the file picker, open the menu and go to Documents, then Ample. Backups from before the rename are in Documents, then Nest.' : ''}</p>
+          <p class="muted" id="restoreHint" style="font-size:12.5px;margin-top:8px">${datedBackups ? 'In the file picker, open the menu and go to Documents, then Ample. Backups from before the rename are in Documents, then Nest.' : 'Choose an Ample backup file to review before restoring.'}</p>
           <details class="paste-restore"><summary class="muted" style="font-size:13px;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
             <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text" style="margin-top:10px"></textarea>
             <button class="secondary" data-act="restore" style="margin-top:8px">Restore</button>
@@ -1171,7 +1189,7 @@
       </section>
       <section class="section danger-zone rv" style="--i:5">
         <div class="sec-head"><h2>Start over</h2></div>
-        <div class="pane"><p class="muted" style="font-size:14px;margin-bottom:12px">Erases every spend, goal and budget line on this phone${native ? ', after saving one last backup' : ''}.</p>
+        <div class="pane"><p class="muted" style="font-size:14px;margin-bottom:12px">Erases every spend, goal and budget line ${native ? 'on this device' : 'in this browser'}${datedBackups ? ', after saving one last backup' : ''}.</p>
           <button class="secondary danger" data-act="reset">Start over</button></div>
       </section>`;
   }
@@ -2048,7 +2066,8 @@
       console.error(err);
       html = `<div class="list"><div class="empty-state"><strong>This page could not be shown</strong>Your data is safe. ${view === 'goals' ? 'A goal may have a value Ample cannot work with; open it from All goals and check its numbers.' : ''}<br><button class="primary" data-act="nav" data-view="home">Go to Home</button>${view === 'goals' && goalId ? ' <button class="secondary" data-act="goals-home">All goals</button>' : ''}</div></div>`;
     }
-    main.innerHTML = html;
+    main.innerHTML = (nativeReady ? '' : '<div class="restore-confirm" id="recoveryStatus" role="status" hidden></div>') + html;
+    if (!nativeReady) recoveryStatus();
     lockUntil = Date.now() + 350;
     if (enter) { void main.offsetWidth; main.classList.add('enter'); }
     runCounters(main);
@@ -2499,9 +2518,9 @@
     renderSide(forecast);
   }
   function loadBackupStatus() {
-    const el = $('#backupStatus');
-    if (!el || !NB) return;
     mirrorNotice();
+    const el = $('#backupStatus');
+    if (!el || !datedBackups) return;
     NB.status().then(r => {
       if (!el.isConnected) return;
       el.classList.remove('over-t');
@@ -2522,7 +2541,7 @@
     const c = $('.restore-confirm'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   async function snapshot() {
-    if (!NB) return;
+    if (!datedBackups || !nativeReady) return;
     try { await NB.backupNow({ json: JSON.stringify(S), force: true }); } catch (e) { /* best effort */ }
   }
   const refreshPlan = () => {
@@ -2602,8 +2621,15 @@
     'keep-spend': keepSpend,
     'discard-spend': () => closeSheet(),
     'sheet-delete': () => {
-      const id = sh.editing; closeSheet();
-      if (id) { haptic('MEDIUM'); withUndo('Spend deleted', () => { S.entries = S.entries.filter(e => e.id !== id); }); }
+      const id = sh.editing;
+      if (!id || !spendSession || spendSession.failed) return;
+      // A newer phone copy can contain the same ID with a different amount.
+      if (spendSession.plan !== S || storageProblem(spendSession.baseline)) {
+        $('#sheetForm').focus({ preventScroll: true });
+        return spendError(planChanged);
+      }
+      closeSheet();
+      haptic('MEDIUM'); withUndo('Spend deleted', () => { S.entries = S.entries.filter(e => e.id !== id); });
     },
     key: t => pressKey(t.dataset.k),
     'pick-item': pickItem,
@@ -2738,9 +2764,10 @@
       goalId = null;
       withUndo(`${g.name} deleted`, () => { S.goals = S.goals.filter(x => x.id !== g.id); S.invest.forEach(v => { if (v.goalId === g.id) v.goalId = null; }); }, () => { goalId = g.id; });
     },
+    'retry-recovery': () => reconcile(),
     'retry-mirror': () => { if (mirrorFailed) mirror({ retry: true }); },
     'backup-now': async t => {
-      if (!NB) return;
+      if (!datedBackups) return;
       if (!nativeReady) { toast('Still checking the copy on this phone. Try again in a moment.'); reconcile(); return; }
       t.disabled = true; t.textContent = 'Backing up...';
       try { const r = await NB.backupNow({ json: JSON.stringify(S), force: false }); haptic('MEDIUM'); toast(r && r.skipped ? 'Already backed up, nothing changed' : 'Saved to Documents/Ample'); loadBackupStatus(); }
@@ -2819,6 +2846,14 @@
     undo: () => { if (undoFn && !budget?.item) { const f = undoFn; undoFn = null; $('#toast').classList.remove('show'); f(); haptic(); } },
   };
 
+  // These actions change the current plan before calling save(). Keep navigation
+  // and draft entry available while the existing copy is being checked.
+  const planWrites = new Set([
+    'lend-save', 'lend-del', 'recv-save', 'repay-del', 'sheet-delete', 'pay', 'unpay', 'invest', 'uninvest',
+    'edit-due', 'skip-bill', 'unskip', 'add-src', 'del-src', 'add-inv', 'del-inv', 'move', 'deposit', 'del-move',
+    'create-goal', 'set-loan', 'del-goal', 'set-group', 'set-fixed', 'add-item', 'del-item', 'add-income',
+    'del-income', 'restore-confirm', 'reset', 'undo'
+  ]);
   document.addEventListener('click', e => {
     const t = e.target.closest('[data-act]');
     if (!t) return;
@@ -2826,6 +2861,7 @@
     const FAST = ['skip-bill', 'open-loan', 'ins-tab', 'hero-tip', 'pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'toggle-items', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
+    if (!nativeReady && planWrites.has(t.dataset.act)) { toast(storageProblem(localCopy)); return; }
     if (fn) fn(t, e);
   });
 
@@ -2840,6 +2876,7 @@
       const b = $('#actBody'); if (b) b.innerHTML = activityBody();
       return;
     }
+    if (!nativeReady && (d.g || d.item || d.inv || d.src || 'income' in d || d.move)) return;
     // Any typed edit ends the chance to undo the last action, so Undo never wipes it.
     if (undoFn && !el.closest('#sheet')) { undoFn = null; clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
     if (!el.closest('#sheet')) undoStack.length = 0;
@@ -3016,7 +3053,7 @@
   function registerApp(App) {
     if (!App.addListener) return listenForAdd(App);
     const typing = () => document.querySelector('.due-input:not([data-closed])');
-    App.addListener('backButton', () => {
+    if (android) App.addListener('backButton', () => {
       if (budget) { if (budget.item) closeBudgetEditor(); else closePreview(); return; }
       const open = typing();
       if (open) { open.blur(); commitDue(open); return; }
@@ -3117,7 +3154,7 @@
   const putIn = (kind, id, k) => kind === 'i' ? invIn(id, k) : stats(k).by[id] || 0;
   // A this-month amount typed on Home: keep it for its month only.
   function commitDue(inp) {
-    if (!inp || inp.dataset.closed) return;
+    if (!nativeReady || !inp || inp.dataset.closed) return;
     inp.dataset.closed = '1';
     const n = toNum(inp.value), key = inp.dataset.due;
     if (key && /\d/.test(inp.value) && n >= 0 && String(n) !== String(+inp.dataset.orig)) {
@@ -3214,7 +3251,7 @@
 
   // If the scheduled backup was skipped (battery savers often do this), catch up when the app opens.
   function autoBackup() {
-    if (!NB || !nativeReady || fellBack) return;
+    if (!datedBackups || !nativeReady || fellBack) return;
     NB.status().then(r => {
       if (r && r.last && Date.now() - r.last < 13 * 3600e3) return;
       return NB.backupNow({ json: JSON.stringify(S) }).then(() => { if (view === 'plan') loadBackupStatus(); });
@@ -3223,30 +3260,65 @@
   // Compare with the phone's own copy before anything is written to it, and keep whichever is newer.
   // Review and resume can retry a failed read. Never let a second read started
   // during recovery finish after a new save and replace it with an old copy.
-  let readingPhone = false;
+  let readingPhone = false, readFailed = false;
+  function recoveryStatus() {
+    const status = $('#recoveryStatus');
+    if (!status) return;
+    // Auto-saving fields must not appear to accept changes while protected.
+    if (nativeReady) {
+      for (const field of $$('#main [data-recovery-lock]')) {
+        field.disabled = false;
+        delete field.dataset.recoveryLock;
+      }
+    } else {
+      for (const field of $$('#main :is(input, select):enabled:is([data-k], [data-g], [data-income])')) {
+        field.disabled = true;
+        field.dataset.recoveryLock = '';
+      }
+    }
+    status.hidden = !readFailed;
+    if (readFailed && !status.querySelector('[data-act="retry-recovery"]')) {
+      status.innerHTML = '<p>Could not check the copy on this phone. Changes are paused to protect your data.</p>' +
+        '<button class="secondary" data-act="retry-recovery">Retry phone check</button>';
+    }
+  }
   async function reconcile() {
-    if (!NB || nativeReady || readingPhone) return;
+    if (nativeReady || readingPhone) return;
     readingPhone = true;
     if (budget) checkBudget();
     try {
+      // A required plugin may be available on a subsequent resume or retry.
+      if (!NB) {
+        ({ recovery: NB, dated: datedBackups } = phoneStorage());
+        if (!NB) return;
+      }
       const r = await NB.loadState();
-      let n = null;
-      if (r && r.json) { try { n = JSON.parse(r.json); } catch (e) { n = null; } }
-      if (n && valid(n)) {
-        n = normalize(migrate(n));
+      // Only {} means there is no file. Never overwrite a broken or newer-format copy.
+      if (!r || typeof r !== 'object' || Array.isArray(r)) return;
+      let restored = false;
+      if (Object.keys(r).length) {
+        if (typeof r.json !== 'string') return;
+        const raw = JSON.parse(r.json);
+        if (!valid(raw)) return;
+        const n = normalize(migrate(raw));
         if (bootFellBack || n.savedAt > (S.savedAt || 0)) {
-          // Keep any spends added in the moments before this check finished.
-          const known = new Set(n.entries.map(e => e.id));
-          const fresh = S.entries.filter(e => !known.has(e.id) && (e.at || 0) >= bootAt);
-          S = n; S.entries.push(...fresh);
-          fellBack = false; persistLocal(); render();
+          pendingRestore = null;
+          S = n;
+          fellBack = false; persistLocal();
+          restored = true;
           if (bootFellBack && [n.entries, n.items, n.sources, n.goals, n.invest, n.loans].some(x => x.length)) toast('Your data was restored from the copy on this phone');
         }
       }
+      const retryFocused = document.activeElement?.dataset?.act === 'retry-recovery';
       nativeReady = true;
+      // The store may have appeared on an earlier retry that still failed to read.
+      if (restored || (readFailed && view === 'plan')) render();
+      if (retryFocused) $('#main').focus({ preventScroll: true });
     } catch (e) { return; }   // don't mirror until the phone copy has been checked
     finally {
       readingPhone = false;
+      readFailed = !nativeReady;
+      recoveryStatus();
       if (budget) checkBudget();
     }
     if (!fellBack) mirror();
@@ -3261,9 +3333,9 @@
       steps: [
         { title: 'Welcome to Ample', text: 'Plan your month, log spends in seconds, and watch your savings grow toward the things you want. Here is a quick look around.' },
         { title: 'Start with your plan', text: 'In Plan, add your monthly income, then your fixed costs like rent and bills, your variable costs like groceries and eating out, and any investments.', target: '[data-nav] [data-view="plan"]' },
-        { title: 'Log a spend in seconds', text: 'Tap Add spend, type the amount and pick what it was for. You can also long-press the Ample icon, or add the Add spend tile to your quick settings. Lent someone money? Tap Lending, not spending in the same sheet.', target: '.fab, .rail-add' },
+        { title: 'Log a spend in seconds', text: `Tap Add spend, type the amount and pick what it was for.${android ? ' You can also long-press the Ample icon, or add the Add spend tile to your quick settings.' : ''} Lent someone money? Tap Lending, not spending in the same sheet.`, target: '.fab, .rail-add' },
         { title: 'See how the month is going', text: 'Home shows what you are on track to save and how much you can still spend each day. Tap Pay when a fixed cost goes out, and Invest when an investment does.', target: '.hero' },
-        { title: 'Goals, insights and backups', text: 'Save toward a house, a car or a trip in Goals, and see your patterns and wealth in Insights. Swipe left or right to move between tabs. Ample backs itself up to Documents/Ample.', target: '[data-nav] [data-view="goals"]' },
+        { title: 'Goals, insights and backups', text: `Save toward a house, a car or a trip in Goals, and see your patterns and wealth in Insights. Swipe left or right to move between tabs. ${datedBackups ? 'Ample backs itself up to Documents/Ample.' : 'Copy or restore a backup in Plan.'}`, target: '[data-nav] [data-view="goals"]' },
       ],
     },
     goals: {
