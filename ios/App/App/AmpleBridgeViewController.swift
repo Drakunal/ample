@@ -19,5 +19,6 @@ final class AmpleBridgeViewController: CAPBridgeViewController {
             forMainFrameOnly: true
         ))
         bridge?.registerPluginInstance(NestBackupPlugin())
+        bridge?.registerPluginInstance(AmpleFilesPlugin())
     }
 }

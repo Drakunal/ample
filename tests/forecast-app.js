@@ -13,6 +13,7 @@ const app = new Script(source.replace(/\}\)\(\);\s*$/, `
     return S.goals.map(g => ({ id: g.id, target: g.by, ...goalEstimate(forecast.forGoal(g)) }));
   };
   window.plan = () => S;
+  window.inspectIPhoneBackup = (raw, info) => inspectIPhoneBackup(raw, info);
 })();`), { filename: 'app.js' });
 const noop = () => {};
 
@@ -27,6 +28,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
   }
   let click, input, focusout, visibilitychange, submit;
   const keydowns = [];
+  const changes = [];
   const projection = {};
   const storage = {
     writes: 0, blocked: !!startup.blocked, readBlocked: !!startup.readBlocked,
@@ -45,7 +47,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
     attributes: new Map(), innerHTML: '', textContent: '',
     setAttribute(key, value) { this.attributes.set(key, String(value)); },
     getAttribute(key) { return this.attributes.get(key) ?? null; },
-    addEventListener: noop, focus: noop, select: noop, scrollIntoView: noop, style: { setProperty: noop },
+    addEventListener: noop, focus: noop, select: noop, remove: noop, scrollIntoView: noop, style: { setProperty: noop },
     classList: classList(),
     querySelector: () => null, querySelectorAll: () => [], contains: () => false
   });
@@ -77,10 +79,12 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
     '#tour': null, '.due-input:not([data-closed])': null };
   for (const id of ['budget', 'preview', 'budgetEditor', 'budgetAmount', 'budgetImpact', 'budgetError', 'budgetSave',
     'budgetGoals', 'budgetGoalStatus', 'budgetGoalDetails', 'budgetPrefix', 'recoveryStatus', 'ngName', 'ngPrice', 'ngBy',
-    'sheet', 'sheetForm', 'sheetDiscard', 'fSave', 'fMore', 'fNote', 'fAmount', 'fDate', 'spendError', 'mirrorStatus', 'toast']) {
+    'sheet', 'sheetForm', 'sheetDiscard', 'fSave', 'fMore', 'fNote', 'fAmount', 'fDate', 'spendError', 'mirrorStatus',
+    'restoreFile', 'backupText', 'fileStatus', 'toast']) {
     elements['#' + id] = { ...element(), id };
   }
   const form = elements['#sheetForm'];
+  elements['#restoreFile'].click = noop;
   elements['#sheetDiscard'].hidden = true;
   form.addEventListener = (type, handler) => { if (type === 'submit') submit = handler; };
   form.requestSubmit = () => submit({ target: form, preventDefault: noop });
@@ -133,6 +137,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
       if (type === 'focusout') focusout = handler;
       if (type === 'visibilitychange') visibilitychange = handler;
       if (type === 'keydown') keydowns.push(handler);
+      if (type === 'change') changes.push(handler);
     }
   };
   const window = { addEventListener: noop, scrollTo: noop, history: { pushState: noop }, location: {}, ...startup.window };
@@ -140,7 +145,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
     window.Capacitor = { isNativePlatform: () => true, Plugins: { NestBackup: phoneBackup, App: startup.app } };
   }
   app.runInNewContext({
-    Date: Clock, document, window, history: window.history, location: window.location, URL,
+    Date: Clock, document, window, history: window.history, location: window.location, URL, TextEncoder, TextDecoder,
     JSON: {
       parse: JSON.parse,
       stringify(value) {
@@ -201,6 +206,11 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
     compareBudgetGoals: () => structuredClone(window.compareBudgetGoals()),
     goalEstimates: () => structuredClone(window.goalEstimates()),
     plan: () => structuredClone(window.plan()),
+    inspectIPhoneBackup: (raw, info) => structuredClone(window.inspectIPhoneBackup(raw, info)),
+    chooseFile(file) {
+      const target = { id: 'restoreFile', dataset: {}, files: [file] };
+      for (const onChange of changes) onChange({ target });
+    },
     main, tap, projection, setReturn, edit, select, blur, pause, resume, chips, saved: () => JSON.parse(backup),
     storage, draft, blurDraft: () => focusout({ target: budgetAmount }), get: document.querySelector
   };

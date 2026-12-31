@@ -25,6 +25,44 @@ private func ledger(_ time: Int, amount: Int? = nil) -> String {
     #expect(try fixture.store.loadState() == json)
 }
 
+@Test func restoreRequiresTheExactReviewedCopyEvenWhenForced() throws {
+    let fixture = Fixture()
+    defer { fixture.cleanUp() }
+    let stored = ledger(1, amount: 480).replacingOccurrences(of: "Dinner", with: "Café")
+    let equivalent = stored.decomposedStringWithCanonicalMapping
+    #expect(stored == equivalent)
+    #expect(!stored.utf8.elementsEqual(equivalent.utf8))
+    let replacement = ledger(10)
+    #expect(try !fixture.store.saveState(json: replacement, force: true, expecting: .snapshot(stored)))
+    #expect(try fixture.store.loadState() == nil)
+    #expect(try fixture.store.saveState(json: stored, force: true, expecting: .missing))
+    #expect(try !fixture.store.saveState(json: replacement, force: true, expecting: .missing))
+    #expect(try !fixture.store.saveState(json: replacement, force: true, expecting: .snapshot(equivalent)))
+    #expect(try !fixture.store.saveState(json: replacement, force: false, expecting: .snapshot(stored)))
+    #expect(try Data(contentsOf: fixture.file) == Data(stored.utf8))
+    #expect(try fixture.store.saveState(json: replacement, force: true, expecting: .snapshot(stored)))
+    #expect(try fixture.store.saveState(json: replacement, force: true, expecting: .snapshot(stored)))
+    #expect(try !fixture.store.saveState(json: replacement + " ", force: true, expecting: .snapshot(stored)))
+    #expect(try !fixture.store.saveState(json: replacement, force: true, expecting: .missing))
+    #expect(try fixture.store.loadState() == replacement)
+}
+
+@Test func restoreAndUndoRejectInterveningWritesAcrossStoreInstances() throws {
+    let fixture = Fixture()
+    defer { fixture.cleanUp() }
+    let original = ledger(10, amount: 480)
+    #expect(try fixture.store.saveState(json: original, force: false))
+    let later = ledger(11, amount: 900)
+    #expect(try fixture.store.saveState(json: later, force: false))
+    #expect(try !fixture.store.saveState(json: ledger(12), force: true, expecting: .snapshot(original)))
+    #expect(try !fixture.store.saveState(json: ledger(5), force: true, expecting: .snapshot(later)))
+    #expect(try fixture.store.loadState() == later)
+    #expect(try fixture.store.saveState(json: ledger(12), force: true, expecting: .snapshot(later)))
+    #expect(try fixture.store.saveState(json: ledger(13, amount: 200), force: false))
+    #expect(try !fixture.store.saveState(json: ledger(14, amount: 900), force: true, expecting: .snapshot(ledger(12))))
+    #expect(try fixture.store.loadState() == ledger(13, amount: 200))
+}
+
 @Test func updatePreservesUTF8FormattingAndUnknownFields() throws {
     let fixture = Fixture()
     defer { fixture.cleanUp() }

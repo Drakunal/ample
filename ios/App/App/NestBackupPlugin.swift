@@ -42,9 +42,18 @@ final class NestBackupPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let force = call.getBool("force") ?? false
+        let expected: AmpleStore.ExpectedCopy
+        switch call.options["expectedJSON"] {
+        case nil: expected = .any // Ordinary saves do not carry a restore precondition.
+        case is NSNull: expected = .missing
+        case let json as String: expected = .snapshot(json)
+        default:
+            call.reject("Invalid phone copy comparison.")
+            return
+        }
         io.async {
             do {
-                let written = try self.store().saveState(json: json, force: force)
+                let written = try self.store().saveState(json: json, force: force, expecting: expected)
                 call.resolve(["written": written])
             } catch {
                 call.reject("Could not save the phone copy.")

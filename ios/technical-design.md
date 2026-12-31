@@ -1,12 +1,13 @@
 # iPhone recovery design
 
-Ample should let someone add an expense without a network connection, quit, and recover the same purchase once. An interrupted save must leave the user with a clear next action. The iPhone target reuses the existing ledger and screens from [www](../www). Its only new native data operations are reading and writing a private copy.
+Ample should let someone add an expense without a network connection, quit, and recover the same purchase once. An interrupted save must leave the user with a clear next action. The iPhone target reuses the existing ledger and screens from [www](../www). Native code manages a private recovery file and user-initiated transfers through Files.
 
 ## Ownership
 
 | Component | Responsibility |
 | --- | --- |
-| [AmpleBridgeViewController](App/App/AmpleBridgeViewController.swift) | Set the recovery requirement at document start, register the plugin and disable logging of bridge responses. Both scene entry points use this controller. |
+| [AmpleBridgeViewController](App/App/AmpleBridgeViewController.swift) | Set the recovery requirement at document start, register the plugins and disable logging of bridge responses. Both scene entry points use this controller. |
+| [AmpleFilesPlugin](App/App/AmpleFilesPlugin.swift) | Present the system picker, serialize requests and return the selected JSON or a cancellation or error. |
 | [Shared app](../www/app.js) | Read the WebView ledger, migrate v1, normalize v2, resolve startup state, and manage forms, retry messages and Undo. |
 | [NestBackupPlugin](App/App/NestBackupPlugin.swift) | Dispatch calls in order off the UI thread and return only a result or a generic error. |
 | [AmpleStorage](../ios-support/AmpleStorage/Sources/AmpleStorage/AmpleStore.swift) | Check the JSON envelope, serialize reads and replacements across instances and atomically write the private file. |
@@ -24,9 +25,17 @@ The app links the local storage package directly. Capacitor manages its own gene
 
 ## Privacy and limits
 
-The app keeps `nest-state.json` under the private Application Support directory for Ample. It requests complete data protection and excludes the recovery directory from device backup. This setting applies only to that directory. Deleting the app can remove both the file and the WebView ledger. A recovery copy provides no cross-device transfer guarantee. Manual JSON copy and restore remain available in Plan. Separate Files integration, signing, distribution and device-backup policy review are follow-up work.
+The app keeps `nest-state.json` under the private Application Support directory for Ample. It requests complete data protection and excludes the recovery directory from device backup. This setting applies only to that directory. Deleting the app can remove both the file and the WebView ledger. Keep a separate manual backup before uninstalling. Signing, distribution and device-backup policy review are follow-up work.
 
 A permanently unreadable file keeps edits paused. A conflicting equal timestamp keeps the existing file. Avoid replacing either implicitly. No server synchronization, account, scheduled export or Android folder is introduced.
+
+## Files transfer
+
+[Issue #24](https://github.com/Drakunal/ample/issues/24) adds a separate [AmpleFiles plugin](App/App/AmpleFilesPlugin.swift). UIKit presents a single document picker in copy mode. The [transfer helper](../ios-support/AmpleStorage/Sources/AmpleStorage/BackupFiles.swift) stages a protected export, reads a bounded local import off the UI thread and removes temporary copies. Provider URLs and filenames stay outside JavaScript. The user chooses the destination and controls any subsequent sync.
+
+The marked iPhone app exports the acknowledged local bytes. Import and paste share detached v1/v2 validation, migration and review in `www/app.js`. A review holds one candidate and the exact local baseline. Confirmation waits for outstanding mirrors, reads the phone again and checks both copies before writing. A successful local write is the commit point. Only then does the app update the visible plan, offer Undo and request an intentional private replacement. The Swift store compares the expected file bytes under its write lock. An explicit null precondition requires an absent file. Ordinary callers omit the precondition.
+
+A failed private replacement keeps the local commit. Ordinary retry cannot clear protected collections. An explicit replacement after a rejected retry checks both copies again. Undo uses the same safeguards with a fresh local revision. The incoming timestamp is for display only. The stored JSON shape and Android and web recovery protocols are unchanged.
 
 ## Verification and rollback
 

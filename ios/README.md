@@ -33,6 +33,17 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
 - An absent file resolves to `{}`. An unreadable file rejects the read and pauses changes until the app can check it. A failed mirror does not undo a successful local expense. Retry the phone copy from Plan.
 - Identical bytes are safe to replay. A stale save, a schema downgrade or a conflicting timestamp leaves the existing file intact. A v1-to-v2 migration may retain the same timestamp. Explicit Undo and reset can clear data with a newer save. The shared script owns migration, business rules and conflict messages.
 
+## Move a plan through Files
+
+Use **Plan → Backup → Save to Files** to keep a copy of the last saved plan. The file contains plain JSON, including amounts and notes. Choose a private location. A Files provider may sync it, and deleting the app can remove the private recovery copy. The iPhone app does not schedule automatic exports.
+
+1. Keep a separate copy of the current plan. On Android, choose a dated file from `Documents/Ample`. Older Nest files are also supported. Transfer it privately to a location accessible through Files.
+2. Tap **Restore from Files**, choose one JSON file and review the counts. **Cancel** leaves the plan untouched. **Replace** replaces the entire plan. You can also paste text from **Copy backup** in a browser. Both inputs use the same review.
+3. Check the plan. **Undo restore** is available until you edit the plan or close the app. A failed local save keeps the review available. If the private copy fails, retry the phone copy without importing again. If retry would erase records in the old copy, Ample asks before replacing it.
+4. Reopen the app and check balances, goals and history. To return to Android or a browser, save to Files and select that JSON file in the other app’s **Plan → Backup**.
+
+The iPhone importer accepts UTF-8 JSON up to 8 MiB, with a nesting limit of 64. The device also needs room for the saved plan. An invalid backup, unsupported version or a deposit that would change month stops the import. Keep the original file and check the phone’s date and time zone before retrying.
+
 ## Test on an isolated iPhone simulator
 
 1. Open `ios-support/AmpleStorage/Package.swift` in Xcode, select an iPhone destination and run the tests. The backup exclusion check runs on Simulator. The protection test skips only when Simulator omits the protection class on an independent control file. Run it on a physical iPhone before release.

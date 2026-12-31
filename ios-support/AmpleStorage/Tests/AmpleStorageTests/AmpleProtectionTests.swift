@@ -22,7 +22,7 @@ final class AmpleProtectionTests: XCTestCase {
         }
     }
 
-    func testCompleteFileProtectionSurvivesAtomicReplacement() throws {
+    func testCompleteFileProtectionForRecoveryAndStagedExports() throws {
         #if targetEnvironment(simulator)
         // Probe Foundation independently of Ample. Some runtimes expose no
         // protection class even for a directly protected control file.
@@ -34,13 +34,16 @@ final class AmpleProtectionTests: XCTestCase {
                       "Simulator returned no protection class for an independent control file. Run on iPhone.")
         #endif
 
-        try checkReplacement { folder in
-            let file = folder.appendingPathComponent("nest-state.json")
-            for url in [folder, file] {
+        func checkProtection(_ file: URL) throws {
+            for url in [file.deletingLastPathComponent(), file] {
                 let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
                 XCTAssertEqual(attributes[.protectionKey] as? FileProtectionType, .complete)
             }
         }
+        try checkReplacement { try checkProtection($0.appendingPathComponent("nest-state.json")) }
+        let export = try BackupFiles().stage("{}")
+        defer { export.remove() }
+        try checkProtection(export.url)
     }
 }
 #endif
