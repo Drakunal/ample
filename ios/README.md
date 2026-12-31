@@ -44,6 +44,21 @@ Use **Plan → Backup → Save to Files** to keep a copy of the last saved plan.
 
 The iPhone importer accepts UTF-8 JSON up to 8 MiB, with a nesting limit of 64. The device also needs room for the saved plan. An invalid backup, unsupported version or a deposit that would change month stops the import. Keep the original file and check the phone’s date and time zone before retrying.
 
+## Check expense entry
+
+On a compact iPhone, scroll the category and date area to reach the note when many categories are visible. **Done** dismisses the note keyboard and keeps the draft. Use the button below the keypad to save. After a failed save, **Cancel** offers **Keep editing** and **Discard**.
+
+`npm test` covers repeated Add requests, backup review, picker cancellation, failed saves and budget editing. The [WebKit checks](../tests/iphone-spend-layout.cjs) also tap the keypad, check focus, reject a write, retry and undo it. They use fictional data, a simulated iPhone bridge, four portrait sizes and both themes. To run them with a separate Playwright installation, use the following commands at the repository root.
+
+```sh
+tools_dir="$(mktemp -d)"
+npm install --prefix "$tools_dir" playwright
+"$tools_dir/node_modules/.bin/playwright" install webkit
+PW="$tools_dir/node_modules/playwright" node tests/iphone-spend-layout.cjs
+```
+
+For the native check, use an iPhone SE and a regular iPhone Simulator. With a plan containing at least 16 categories, enter **4**, **8** and tap the center of **0**. Verify ₹480 appears and nothing has been saved. Expand the categories, choose one near the end, set a date and type a note. Try both the keyboard and toolbar Done buttons. Reopen the note and save with the keyboard visible. Check for one entry after relaunch. Repeat with larger text. On a physical iPhone, verify VoiceOver announces the controls, selected category and date, failure, retry and Undo.
+
 ## Test on an isolated iPhone simulator
 
 1. Open `ios-support/AmpleStorage/Package.swift` in Xcode, select an iPhone destination and run the tests. The backup exclusion check runs on Simulator. The protection test skips only when Simulator omits the protection class on an independent control file. Run it on a physical iPhone before release.

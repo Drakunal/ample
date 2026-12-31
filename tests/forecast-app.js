@@ -46,6 +46,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
   const element = () => ({
     attributes: new Map(), innerHTML: '', textContent: '',
     setAttribute(key, value) { this.attributes.set(key, String(value)); },
+    removeAttribute(key) { this.attributes.delete(key); },
     getAttribute(key) { return this.attributes.get(key) ?? null; },
     addEventListener: noop, focus: noop, select: noop, remove: noop, scrollIntoView: noop, style: { setProperty: noop },
     classList: classList(),
