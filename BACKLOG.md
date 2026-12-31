@@ -11,7 +11,7 @@ These findings come from the UX review on 30 Nov 2026, which scored the app 6.5/
 - [x] **Each tab opens on the current month.** Stepping to December on Home must not leave Activity or Insights on December.
 
 ## Polish (when convenient)
-- [ ] **Add spend sheet:** item chips wrap instead of scrolling sideways, "Other" is always visible, and fixed costs come last.
+- [x] **Add spend sheet:** item chips wrap instead of scrolling sideways, "Other" is always visible, and fixed costs come last.
 - [x] **Toasts:** wrap to two lines instead of cutting off ("₹1,080 over" gets hidden), and always show in the same position.
 - [ ] **Goals list:** show "Target Jun 2029" with "on pace for Nov 2034" underneath, not the projected date alone.
 - [ ] **Lending words:** use "Lend" and "Got back" everywhere. Today the Lent page says "Add loan", "Got money back" and "Add".

@@ -13,11 +13,11 @@
   <a href="../../releases/latest"><b>Download the latest APK</b></a>
 </p>
 
-https://github.com/user-attachments/assets/3486deaf-2640-47d2-8b4f-18a8a9eb4386
+https://github.com/user-attachments/assets/84aece29-3b54-4bf6-943b-992db888f384
 
 <p align="center">
   <img src="docs/images/screens/home.png" width="31%" alt="Home, showing what is left at month end, a bar of where the money goes, and fixed costs">
-  <img src="docs/images/screens/add-spend.png" width="31%" alt="Add spend, with a keypad, categories and a date">
+  <img src="docs/images/screens/add-spend.png" width="31%" alt="Adding ₹480 to Eating out, with Other and More categories in view">
   <img src="docs/images/screens/activity.png" width="31%" alt="Activity, listing spends and loan repayments by day">
 </p>
 <p align="center">
@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/3486deaf-2640-47d2-8b4f-18a8a9eb4386
 ## Features
 
 - **Know what's left.** Home shows what will still be in your account at month end, after spending, bills and investments.
-- **Log a spend in seconds.** Type the amount and pick a category. Tap **Undo** while the confirmation is visible. You can also start from a home screen shortcut or Quick Settings tile.
+- **Log a spend in seconds.** Type the amount and choose a category or **Other**. Tap **More categories** if you need the full list. You can start from a home screen shortcut or Quick Settings tile and tap **Undo** while the confirmation is visible.
 - **Mark bills paid with one tap.** Change or skip a fixed cost for a single month without touching your plan.
 - **Plan each month.** Set your income, costs and investments from this month on. Preview next month and edit a variable cost to see how much cash you'll have left and which goals could finish sooner or later. The new amount starts next month and lasts until the next scheduled change or the cost ends.
 - **Save toward goals.** Link investments or use your monthly surplus to save for a house, a car or a trip. Before you save a budget change, check whether you could fall short by your deadline. Cash includes spending you've already recorded, while goals follow your recurring budget. In **Goals**, compare your estimated finish with the target date you set. Changing your budget leaves that target intact.
