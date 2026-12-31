@@ -6,7 +6,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 const plan = { act: 'nav', view: 'plan' };
 const androidCopy = /Documents\/Ample|Documents, then|quick settings|twice a day|one last backup|backup-now/i;
 
-function launch(platform, plugin, overrides = {}) {
+function launch(platform, plugin, overrides = {}, windowOverrides = {}) {
   const events = {};
   const App = {
     async addListener(name, handler) { events[name] = handler; },
@@ -19,7 +19,7 @@ function launch(platform, plugin, overrides = {}) {
     isPluginAvailable: name => name === 'NestBackup' && !!plugin,
     ...overrides
   };
-  return { app: openApp({}, undefined, undefined, { window: { Capacitor } }), events, Capacitor };
+  return { app: openApp({}, undefined, undefined, { window: { Capacitor, ...windowOverrides } }), events, Capacitor };
 }
 
 function spend(app) {
@@ -114,24 +114,61 @@ test('iOS retries a registered recovery plugin without replaying a committed exp
   assert.deepEqual(app.saved().entries.map(e => e.amount), [480]);
 });
 
-test('Android must check its required plugin even if the first lookup fails', async () => {
-  const { app, Capacitor } = launch('android');
+for (const platform of ['android', 'ios']) {
+  test(platform + ' must check its required plugin even if the first lookup fails', async () => {
+    const target = platform === 'ios' ? { ampleRequiresPhoneCopy: true } : {};
+    const { app, Capacitor } = launch(platform, undefined, {}, target);
+    await settle();
+    spend(app);
+    assert.ok(app.get('#spendError').textContent);
+    assert.equal(app.storage.writes, 0);
+    assert.equal(app.get('#fNote').value, 'Dinner');
+    const saved = [];
+    Capacitor.Plugins.NestBackup = {
+      async loadState() { return {}; },
+      async saveState({ json }) { saved.push(JSON.parse(json)); return { written: true }; }
+    };
+    Capacitor.isPluginAvailable = () => true;
+    app.tap({ act: 'retry-recovery' });
+    await settle();
+    app.submit();
+    assert.equal(app.storage.writes, 1);
+    assert.deepEqual(saved.at(-1).entries.map(e => e.amount), [480]);
+  });
+}
+
+test('the iPhone recovery requirement cannot block a browser save', async () => {
+  const { app } = launch('web', undefined, {}, { ampleRequiresPhoneCopy: true });
   await settle();
   spend(app);
-  assert.ok(app.get('#spendError').textContent);
-  assert.equal(app.storage.writes, 0);
-  const saved = [];
-  Capacitor.Plugins.NestBackup = {
-    async loadState() { return {}; },
-    async saveState({ json }) { saved.push(JSON.parse(json)); }
-  };
-  Capacitor.isPluginAvailable = () => true;
-  app.tap({ act: 'retry-recovery' });
-  await settle();
-  app.submit();
   assert.equal(app.storage.writes, 1);
-  assert.deepEqual(saved.at(-1).entries.map(e => e.amount), [480]);
+  assert.deepEqual(app.saved().entries.map(e => e.amount), [480]);
 });
+
+for (const damaged of [true, false]) {
+  test('first iPhone launch ' + (damaged ? 'keeps Retry phone check visible' : 'offers the tour after an empty read'), async () => {
+    const NestBackup = {
+      async loadState() {
+        if (damaged) throw Error('Damaged phone copy');
+        return {};
+      },
+      async saveState() { return { written: true }; }
+    };
+    const Capacitor = {
+      getPlatform: () => 'ios', isNativePlatform: () => true,
+      Plugins: { NestBackup }, isPluginAvailable: name => name === 'NestBackup'
+    };
+    const app = openApp({}, undefined, undefined, {
+      timers: true, raw: null, window: { Capacitor, ampleRequiresPhoneCopy: true }
+    });
+    await settle();
+    app.advance(1000);
+    assert.equal(!!app.get('#tour'), !damaged);
+    assert.equal(app.get('#recoveryStatus').hidden, !damaged);
+    if (damaged) assert.match(app.get('#recoveryStatus').innerHTML, /retry-recovery/);
+    assert.equal(app.storage.writes, 0);
+  });
+}
 
 test('Android retains dated backups, tour instructions and Back when available', async () => {
   const backups = [];

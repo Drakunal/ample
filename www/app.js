@@ -226,6 +226,8 @@
   const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const platform = native ? Cap.getPlatform?.() : 'web';
   const android = platform === 'android' || (native && !platform); // older Android bridges omit getPlatform
+  // The iPhone target requires recovery even if plugin registration failed.
+  const requiresIPhoneCopy = platform === 'ios' && window.ampleRequiresPhoneCopy === true;
   function phoneStorage() {
     if (!native) return {};
     try {
@@ -233,7 +235,7 @@
       const available = Cap.isPluginAvailable?.('NestBackup');
       const store = available === false ? null : Cap.Plugins?.NestBackup ||
         (available || android ? Cap.registerPlugin?.('NestBackup') : null);
-      const required = platform === 'android' || available || !!store;
+      const required = platform === 'android' || requiresIPhoneCopy || available || !!store;
       const recovery = typeof store?.loadState === 'function' && typeof store.saveState === 'function' ? store : null;
       const dated = android && !!recovery && typeof store.status === 'function' && typeof store.backupNow === 'function';
       return { required, recovery, dated };
@@ -243,6 +245,15 @@
     }
   }
   let { required, recovery: NB, dated: datedBackups } = phoneStorage();
+  // The iPhone store rejects older revisions even for Undo and reset. Keep
+  // edits ordered across clock corrections without changing transaction dates.
+  let lastIPhoneSave = 0, initialIPhoneCopy = null;
+  function editTime() {
+    const now = Date.now();
+    if (!requiresIPhoneCopy) return now;
+    lastIPhoneSave = Math.max(now, lastIPhoneSave + 1);
+    return lastIPhoneSave;
+  }
   let mirrorT, nativeReady = !required;
   let mirrorAttempt = 0, mirrorFailed = false;
   function mirrorNotice() {
@@ -267,7 +278,11 @@
           toast('Saved data changed. Reopen Ample before retrying the phone copy.');
           return;
         }
-        const result = await NB.saveState({ json, force: !!opts.force });
+        // Normalization can fill defaults and reorder keys without an edit.
+        // Replay the original bytes for that exact plan so the native store
+        // can still detect a different file at the same revision.
+        const copy = initialIPhoneCopy?.normalized === json ? initialIPhoneCopy.original : json;
+        const result = await NB.saveState({ json: copy, force: !!opts.force });
         written = result?.written !== false;
       } catch (e) { /* a bridge failure does not undo a successful local save */ }
       if (attempt !== mirrorAttempt) return;
@@ -281,13 +296,14 @@
       const json = JSON.stringify(state);
       localStorage.setItem(KEY, json);
       localCopy = json;
+      if (initialIPhoneCopy && initialIPhoneCopy.normalized !== json) initialIPhoneCopy = null;
       return true;
     } catch (e) { return false; }
   }
   function save(opts = {}) {
     // Undo steps are whole snapshots: a change that is not one of them ends them, so Undo can never wipe it.
     if (!opts.force && undoStack.length) { undoStack.length = 0; if (undoFn) { undoFn = null; $('#toast').classList.remove('show'); } }
-    S.savedAt = Date.now();
+    S.savedAt = editTime();
     fellBack = false;
     if (!persistLocal()) toast('Could not save on this device. Free up some space.');
     mirror(opts);
@@ -1416,6 +1432,7 @@
       if (!valid(data)) throw new Error();
       S = normalize(migrate(data));
       localCopy = raw;
+      if (requiresIPhoneCopy) lastIPhoneSave = Math.max(lastIPhoneSave, S.savedAt);
     } catch (e) { toast('Could not read the latest plan.'); return; }
     undoStack.length = 0;
     undoFn = null;
@@ -1604,7 +1621,7 @@
 
   // Only a successful write can replace the current state, trigger a mirror or be undone.
   function commitBudget(items) {
-    const candidate = { ...S, items, savedAt: Date.now() };
+    const candidate = { ...S, items, savedAt: editTime() };
     if (!persistLocal(candidate)) return false;
     S = candidate;
     undoStack.length = 0;
@@ -2360,7 +2377,7 @@
   }
 
   function commitSpend(candidate) {
-    candidate.savedAt = Date.now();
+    candidate.savedAt = editTime();
     if (!persistLocal(candidate)) return false;
     S = candidate;
     fellBack = false;
@@ -3300,6 +3317,7 @@
         if (typeof r.json !== 'string') return;
         const raw = JSON.parse(r.json);
         if (!valid(raw)) return;
+        const preserveBytes = requiresIPhoneCopy && raw.version === 2;
         const n = normalize(migrate(raw));
         if (bootFellBack || n.savedAt > (S.savedAt || 0)) {
           pendingRestore = null;
@@ -3308,7 +3326,14 @@
           restored = true;
           if (bootFellBack && [n.entries, n.items, n.sources, n.goals, n.invest, n.loans].some(x => x.length)) toast('Your data was restored from the copy on this phone');
         }
+        if (preserveBytes) {
+          const normalized = JSON.stringify(n);
+          if (normalized !== r.json && normalized === JSON.stringify(S)) {
+            initialIPhoneCopy = { normalized, original: r.json };
+          }
+        }
       }
+      if (requiresIPhoneCopy) lastIPhoneSave = S.savedAt || 0;
       const retryFocused = document.activeElement?.dataset?.act === 'retry-recovery';
       nativeReady = true;
       // The store may have appeared on an earlier retry that still failed to read.
@@ -3418,6 +3443,8 @@
   document.addEventListener('keydown', e => { if (tourAt >= 0 && e.key === 'Escape') { e.stopPropagation(); endTour(false); } }, true);
   // App tour: first run only, when nothing is saved yet.
   function maybeTour() {
+    // A failed first read can look like an empty plan. Leave the retry button accessible.
+    if (requiresIPhoneCopy && !nativeReady) return;
     const eligible = () => !welcomeDeferred && view === 'home' && tourAt < 0 && !tourSeen('app')
       && !S.items.length && !S.entries.length && !S.goals.length;
     if (eligible()) tourTimer = setTimeout(() => { if (eligible()) startTour('app'); }, 500);
