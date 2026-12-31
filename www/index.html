@@ -10,7 +10,7 @@
   <title>Ample</title>
   <link rel="preload" href="fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/newsreader-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=60">
+  <link rel="stylesheet" href="styles.css?v=61">
 </head>
 <body>
   <div class="app">
@@ -45,7 +45,13 @@
         </div>
       </div>
       <div class="amount" aria-live="polite"><span class="cur">₹</span><span id="fAmount" class="empty">0</span></div>
-      <div class="chips" id="fItems" role="radiogroup" aria-label="Item"></div>
+      <div class="item-picker">
+        <div class="item-heading">
+          <span>Category</span>
+          <button type="button" class="link" id="fMore" data-act="toggle-items" aria-expanded="false" aria-controls="fItems" hidden>More categories</button>
+        </div>
+        <div class="chips" id="fItems" role="radiogroup" aria-label="Category"></div>
+      </div>
       <button type="button" class="link lend-link" id="fLend" data-act="sheet-lend">Lending, not spending? ›</button>
       <div class="when">
         <div class="chips tight" role="radiogroup" aria-label="Date">
@@ -75,6 +81,6 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=66"></script>
+  <script src="app.js?v=67"></script>
 </body>
 </html>
