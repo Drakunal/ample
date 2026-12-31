@@ -50,11 +50,34 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
     querySelector: () => null, querySelectorAll: () => [], contains: () => false
   });
   const main = element(), chips = element();
+  // The picker updates existing buttons in place. Keep their identity, attributes
+  // and focus between actions. Layout and hit testing still need a browser.
+  let markup = '';
+  Object.defineProperty(chips, 'innerHTML', {
+    get: () => markup,
+    set(html) {
+      markup = html;
+      chips.children = Array.from(html.matchAll(/<button\b[^>]*>/g), ([tag]) => {
+        const button = element();
+        for (const [, name, value] of tag.matchAll(/([\w-]+)="([^"]*)"/g)) button.setAttribute(name, value);
+        button.dataset = { act: button.getAttribute('data-act'), id: button.getAttribute('data-id') };
+        button.tagName = 'BUTTON';
+        button.type = button.getAttribute('type');
+        button.tabIndex = Number(button.getAttribute('tabindex'));
+        button.hidden = /\shidden\b/.test(tag);
+        button.focus = () => { document.activeElement = button; };
+        button.blur = () => { document.activeElement = null; };
+        return button;
+      });
+    }
+  });
+  chips.children = [];
+  chips.contains = el => chips.children.includes(el);
   const elements = { '#main': main, '#side': null, '#projBody': projection, '#fItems': chips,
     '#tour': null, '.due-input:not([data-closed])': null };
   for (const id of ['budget', 'preview', 'budgetEditor', 'budgetAmount', 'budgetImpact', 'budgetError', 'budgetSave',
     'budgetGoals', 'budgetGoalStatus', 'budgetGoalDetails', 'budgetPrefix',
-    'sheet', 'sheetForm', 'sheetDiscard', 'fSave', 'fNote', 'fAmount', 'fDate', 'spendError', 'mirrorStatus', 'toast']) {
+    'sheet', 'sheetForm', 'sheetDiscard', 'fSave', 'fMore', 'fNote', 'fAmount', 'fDate', 'spendError', 'mirrorStatus', 'toast']) {
     elements['#' + id] = { ...element(), id };
   }
   const form = elements['#sheetForm'];
@@ -103,7 +126,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
       };
     },
     querySelector: s => s in elements ? elements[s] : element(),
-    querySelectorAll: () => [],
+    querySelectorAll: s => s === '#fItems .chip' ? chips.children : [],
     addEventListener(type, handler) {
       if (type === 'click') click = handler;
       if (type === 'input') input = handler;
@@ -138,17 +161,19 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
         backup = value;
       }
     },
-    matchMedia: () => ({ matches: true }), setInterval: noop, setTimeout: schedule, clearTimeout: t => timers.delete(t), console
+    matchMedia: s => ({ matches: s !== '(min-width: 960px)' || startup.wide !== false }),
+    setInterval: noop, setTimeout: schedule, clearTimeout: t => timers.delete(t), console
   });
   storage.writes = 0; // Exclude startup normalization and migration.
   function tap(dataset) {
     now += 1000; // Let the post-render tap guard expire.
-    const target = elements[`[data-act="${dataset.act}"]`] || element();
+    const chip = dataset.act === 'pick-item' && chips.children.find(b => b.dataset.id === dataset.id);
+    const target = chip || elements[`[data-act="${dataset.act}"]`] || element();
     target.dataset = dataset;
     click({ target: { closest: () => target }, preventDefault: noop });
   }
   function keydown(key, repeat = false) {
-    for (const handler of keydowns) handler({ key, repeat, target: form, preventDefault: noop });
+    for (const handler of keydowns) handler({ key, repeat, target: document.activeElement || form, preventDefault: noop });
   }
   function setReturn(rate) {
     input({ target: { id: 'projRate', value: String(rate), dataset: {}, closest: () => null } });

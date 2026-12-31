@@ -2081,18 +2081,69 @@
     .map(k => `<button type="button" data-act="key" data-k="${k}" ${k === 'back' ? 'class="back" aria-label="Delete digit"' : ''}>${k === 'back' ? '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7 6-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' : k}</button>`).join('');
 
   function chipOrder() {
-    const since = daysAgoISO(90), uses = {};
+    const since = daysAgoISO(90), uses = Object.create(null);
     S.entries.forEach(e => { if (e.date >= since) uses[e.itemId] = (uses[e.itemId] || 0) + 1; });
-    return itemsFor(thisMonth()).map((it, idx) => ({ it, idx })).sort((a, b) =>
+    // A restored plan can contain repeated IDs. Keep the first line in plan order.
+    const seen = new Set(['other']);
+    const items = itemsFor(thisMonth()).filter(it => {
+      if (seen.has(it.id)) return false;
+      seen.add(it.id);
+      return true;
+    });
+    return items.map((it, idx) => ({ it, idx })).sort((a, b) =>
       (a.it.fixed - b.it.fixed) || ((uses[b.it.id] || 0) - (uses[a.it.id] || 0)) || (a.idx - b.idx)).map(x => x.it);
   }
-  function renderChips() {
-    const chip = (id, name) => `<button type="button" class="chip" role="radio" aria-checked="${sh.item === id}" data-act="pick-item" data-id="${id}">${esc(name)}</button>`;
-    const box = $('#fItems');
-    const all = [...chipOrder().map(x => chip(x.id, x.name)), chip('other', 'Other')];
-    box.innerHTML = `<div class="crow">${all.filter((_, i) => i % 2 === 0).join('')}</div><div class="crow">${all.filter((_, i) => i % 2 === 1).join('')}</div>`;
-    const on = box.querySelector('[aria-checked="true"]');
-    if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  function renderChips(ranked) {
+    // An older expense or a Home shortcut can refer to a line that has ended.
+    // Offer it for this session only, without changing the active plan.
+    const selected = sh.item !== 'other' && itemOf(sh.item);
+    if (selected && !ranked.some(it => it.id === selected.id)) {
+      ranked.push({ ...selected, fixed: fixedFor(selected, sh.date.slice(0, 7)), previous: true });
+    }
+    const variable = ranked.filter(it => !it.fixed);
+    variable.splice(2, 0, { id: 'other', name: 'Other' });
+    const choices = [...variable, ...ranked.filter(it => it.fixed)];
+    $('#fItems').innerHTML = choices.map(({ id, name, fixed, previous }) => {
+      const checked = sh.item === id;
+      const label = name + (previous ? ', previous category' : '') + (fixed ? ', fixed cost' : '');
+      return `<button type="button" class="chip" role="radio" aria-checked="${checked}" data-act="pick-item" data-id="${id}" tabindex="${checked ? 0 : -1}" aria-label="${esc(label)}">${esc(name)}${previous ? ' (previous)' : ''}</button>`;
+    }).join('');
+    layoutChips();
+  }
+
+  // Show a short list until the user asks for all categories.
+  // A pick never changes their positions. Only layout and disclosure do.
+  function layoutChips() {
+    const box = $('#fItems'), more = $('#fMore'), form = $('#sheetForm');
+    const chips = $$('#fItems .chip');
+    const optional = chips.filter(c => c.dataset.id !== 'other' && c.dataset.id !== sh.item);
+    const limit = sh.item === 'other' ? 4 : 3;
+    for (const chip of chips) chip.hidden = false;
+    // A wide dialog can show the full list unless it would crowd out the form.
+    const fits = wide && !(box.offsetHeight > form.clientHeight / 3);
+    if (!fits && !sh.all) {
+      for (const chip of optional.slice(limit)) chip.hidden = true;
+      // With long names and large text, keep room for Other and the selection.
+      for (let i = Math.min(limit, optional.length) - 1; i >= 0 && box.offsetHeight > 100; i--) optional[i].hidden = true;
+    }
+    const expanded = !fits && sh.all;
+    const hideMore = !expanded && !chips.some(c => c.hidden);
+    if (hideMore && document.activeElement === more) chips.find(c => c.dataset.id === sh.item)?.focus();
+    more.hidden = hideMore;
+    more.setAttribute('aria-expanded', String(expanded));
+    more.textContent = expanded ? 'Show fewer' : 'More categories';
+  }
+
+  function pickItem(t) {
+    sh.item = t.dataset.id;
+    for (const c of $$('#fItems .chip')) {
+      const checked = c.dataset.id === sh.item;
+      c.setAttribute('aria-checked', String(checked));
+      c.tabIndex = checked ? 0 : -1;
+    }
+    haptic();
+    renderAmt(false);
+    t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   const chipDay = d => d === '0' ? todayISO() : d === 'next' ? `${nextMonth()}-01` : daysAgoISO(1);
   function renderDate() {
@@ -2147,15 +2198,17 @@
     const session = spendSession = { id: ++sheetId, baseline: localCopy, plan: S, opener };
     sh.editing = entry ? entry.id : null;
     sh.all = false;
-    sh.item = entry ? (itemOf(entry.itemId) ? entry.itemId : 'other') : (itemId || chipOrder()[0]?.id || 'other');
+    const ranked = chipOrder();
+    sh.item = entry ? (itemOf(entry.itemId) ? entry.itemId : 'other') : (itemId || ranked[0]?.id || 'other');
     sh.date = entry ? entry.date : defaultDate();
     sh.amt = entry ? String(+entry.amount.toFixed(2)) : (prefill > 0 ? String(+(+prefill).toFixed(2)) : '');
     $('#fNote').value = entry ? entry.note || '' : '';
     $('#sheetTitle').textContent = entry ? 'Edit spend' : 'Add spend';
     $('#fDelete').hidden = !entry;
     $('#fLend').hidden = !!entry;
-    $('#fItems').scrollLeft = 0; $('.sheet-panel').scrollTop = 0;
-    renderChips(); renderDate(); renderAmt(false);
+    renderDate(); renderAmt(false);
+    renderChips(ranked);
+    $('.sheet-panel').scrollTop = 0;
     sheet.style.setProperty('--drag', '0px');
     sheet.classList.add('open');
     clearTimeout(toastTimer); $('#toast').classList.remove('show'); undoFn = null;
@@ -2553,7 +2606,8 @@
       if (id) { haptic('MEDIUM'); withUndo('Spend deleted', () => { S.entries = S.entries.filter(e => e.id !== id); }); }
     },
     key: t => pressKey(t.dataset.k),
-    'pick-item': t => { sh.item = t.dataset.id; haptic(); t.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); $$('#fItems .chip').forEach(c => c.setAttribute('aria-checked', String(c.dataset.id === sh.item))); renderAmt(false); },
+    'pick-item': pickItem,
+    'toggle-items': () => { sh.all = !sh.all; layoutChips(); },
     'pick-date': t => { sh.date = chipDay(t.dataset.d); haptic(); renderDate(); },
     pay: t => {
       const it = itemOf(t.dataset.item); if (!it) return;
@@ -2769,7 +2823,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     if (t.tagName !== 'LABEL') e.preventDefault();
-    const FAST = ['skip-bill', 'open-loan', 'ins-tab', 'hero-tip', 'pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
+    const FAST = ['skip-bill', 'open-loan', 'ins-tab', 'hero-tip', 'pick-from', 'pick-to', 'lend-new', 'recv-open', 'open-lent', 'recv-home', 'lent-back', 'sheet-lend', 'add-src', 'tour-goals', 'edit-due', 'proj-years', 'tour-next', 'tour-skip', 'tour-start', 'key', 'pick-item', 'toggle-items', 'pick-date', 'undo', 'toggle', 'toggle-m', 'sheet-close', 'pick-goal', 'pick-kind', 'nav', 'prev', 'next', 'goals-home', 'clear-search', 'toggle-scope', 'pick-dow', 'pick-trend'];
     if (!FAST.includes(t.dataset.act) && Date.now() < lockUntil) return;
     const fn = actions[t.dataset.act];
     if (fn) fn(t, e);
@@ -2881,7 +2935,7 @@
       // WebKit can otherwise skip buttons entirely, including the retry action.
       if (ae?.id === 'fDate') return;
       const root = spendSession.confirming ? $('#sheetDiscard') : $('#sheetForm');
-      const controls = $$('button:enabled, input:enabled', root).filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+      const controls = $$('button:enabled, input:enabled', root).filter(el => el.tabIndex >= 0 && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
       const index = controls.indexOf(ae);
       const target = e.shiftKey ? controls[index - 1] || controls[controls.length - 1] : controls[index + 1] || controls[0];
       if (target) { e.preventDefault(); target.focus(); }
@@ -2889,6 +2943,15 @@
     }
     if (spendSession.confirming) return;
     if (ae && (ae.id === 'fNote' || ae.id === 'fDate')) return;
+    if (ae?.dataset?.act === 'pick-item' && ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const chips = $$('#fItems .chip').filter(c => !c.hidden);
+      const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+      const next = chips[(chips.indexOf(ae) + step + chips.length) % chips.length];
+      next.focus({ preventScroll: true });
+      pickItem(next);
+      return;
+    }
     if (e.key === 'Enter' && ae && ae.tagName === 'BUTTON' && ae.type === 'button') return;
     if (/^[0-9.]$/.test(e.key)) { e.preventDefault(); pressKey(e.key); }
     else if (e.key === 'Backspace') { e.preventDefault(); pressKey('back'); }
@@ -2980,6 +3043,14 @@
   }
 
   let wide = matchMedia('(min-width: 960px)').matches;
+  // The sticky footer grows when a name wraps or a save fails. Keep keyboard
+  // focus clear of the actual footer, including at increased text sizes.
+  if (window.ResizeObserver) {
+    const actions = $('.spend-actions');
+    new ResizeObserver(() => {
+      $('#sheetForm').style.setProperty('--action-height', actions.offsetHeight + 'px');
+    }).observe(actions);
+  }
   // Some keyboards shrink only the visual viewport, leaving fixed actions under the keys.
   const viewport = window.visualViewport;
   function positionSheet() {
@@ -3091,6 +3162,7 @@
   // The page shrinks when the on-screen keyboard opens; give that space to the content.
   let fullH = window.innerHeight, fullW = window.innerWidth;
   window.addEventListener('resize', () => {
+    if (spendSession && window.innerWidth !== fullW) layoutChips();
     if (window.innerWidth !== fullW) { fullW = window.innerWidth; fullH = window.innerHeight; }
     fullH = Math.max(fullH, window.innerHeight);
     document.body.classList.toggle('kb', window.innerHeight < fullH - 150);
