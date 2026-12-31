@@ -1,6 +1,6 @@
 # Ample for iPhone
 
-[Recovery design and compatibility](technical-design.md)
+[Recovery design and compatibility](technical-design.md) · [Unsigned checks and release preparation](release-readiness.md)
 
 This is a development target for offline testing with synthetic data. It shares the screens and ledger format in `www/` with Android and the browser. No Apple team is configured. The project uses the existing Capacitor identifier `com.drakunal.nest` locally. Confirm the distribution identifier and signing owner before distributing a build.
 
