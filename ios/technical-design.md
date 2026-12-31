@@ -1,0 +1,35 @@
+# iPhone recovery design
+
+Ample should let someone add an expense without a network connection, quit, and recover the same purchase once. An interrupted save must leave the user with a clear next action. The iPhone target reuses the existing ledger and screens from [www](../www). Its only new native data operations are reading and writing a private copy.
+
+## Ownership
+
+| Component | Responsibility |
+| --- | --- |
+| [AmpleBridgeViewController](App/App/AmpleBridgeViewController.swift) | Set the recovery requirement at document start, register the plugin and disable logging of bridge responses. Both scene entry points use this controller. |
+| [Shared app](../www/app.js) | Read the WebView ledger, migrate v1, normalize v2, resolve startup state, and manage forms, retry messages and Undo. |
+| [NestBackupPlugin](App/App/NestBackupPlugin.swift) | Dispatch calls in order off the UI thread and return only a result or a generic error. |
+| [AmpleStorage](../ios-support/AmpleStorage/Sources/AmpleStorage/AmpleStore.swift) | Check the JSON envelope, serialize reads and replacements across instances and atomically write the private file. |
+
+The app links the local storage package directly. Capacitor manages its own generated Swift package independently, so iOS sync cannot discard the storage dependency. The Android sync script, Java plugins, release workflow and web hosting remain unchanged.
+
+## Startup and save order
+
+1. The iPhone controller marks the private copy as required independently of plugin discovery. While the check is pending, keep drafting available and pause changes. If the read fails, show **Retry phone check** and keep the automatic welcome tour out of the way. Never treat a failed plugin registration or malformed response as an empty installation.
+2. Only `{}` means no file. A present file returns `{ json }`. The shared app validates and normalizes the plan. A usable phone copy wins if the local plan is unusable or the phone timestamp is newer. Compare at the existing edit timestamp. Startup, pause and resume cannot manufacture a newer edit.
+3. A v2 phone document can acquire defaults or a different key order during normalization. If it represents the same normalized plan, an unchanged mirror uses the original bytes. The first different local commit discards that match. Swift still checks the current file for a conflict. A v1 migration may retain its timestamp when moving to v2.
+4. A new iPhone edit receives the later of the current clock time and the preceding revision plus one millisecond. The revision starts at the selected plan’s timestamp, including when only the private file survived. Restoring an older state through Undo or reset still creates a newer revision. Transaction dates and forecast calculations continue to use their existing clocks.
+5. On an expense save, commit to `nest.v1` first. A rejected local write leaves the form intact. A rejected mirror leaves the committed expense intact. **Retry phone copy** sends only the current acknowledged ledger after checking that local storage still matches. It never resubmits the expense.
+6. The plugin resolves `{ written: true }` for a completed replacement or exact replay. `{ written: false }` protects a newer copy, a conflicting equal timestamp, a schema downgrade or an accidental emptying of a populated collection. Explicit destructive edits may clear data, but cannot override timestamp order. File and validation errors reject the call.
+
+## Privacy and limits
+
+The app keeps `nest-state.json` under the private Application Support directory for Ample. It requests complete data protection and excludes the recovery directory from device backup. This setting applies only to that directory. Deleting the app can remove both the file and the WebView ledger. A recovery copy provides no cross-device transfer guarantee. Manual JSON copy and restore remain available in Plan. Separate Files integration, signing, distribution and device-backup policy review are follow-up work.
+
+A permanently unreadable file keeps edits paused. A conflicting equal timestamp keeps the existing file. Avoid replacing either implicitly. No server synchronization, account, scheduled export or Android folder is introduced.
+
+## Verification and rollback
+
+Use the [build and test instructions](README.md), [platform tests](../tests/platform-storage.test.js), [iPhone ledger tests](../tests/iphone-copy.test.js) and [Swift tests](../ios-support/AmpleStorage/Tests/AmpleStorageTests). Verify fresh, corrupt and recovered starts. Cover rejected local saves, failed mirrors, cold starts after creating budget lines and goals, clock rollback, Undo and file-only recovery. Compare the packaged shared assets and exercise Android and browser upgrades.
+
+For rollback, remove the new target and revert the iPhone-specific behavior and cache reference together. Preserve any test data before uninstalling. Existing Android and browser data need no schema rollback. Verify file protection and lock behavior on a physical iPhone before distribution.

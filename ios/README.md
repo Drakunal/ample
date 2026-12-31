@@ -1,0 +1,54 @@
+# Ample for iPhone
+
+[Recovery design and compatibility](technical-design.md)
+
+This is a development target for offline testing with synthetic data. It shares the screens and ledger format in `www/` with Android and the browser. No Apple team is configured. The project uses the existing Capacitor identifier `com.drakunal.nest` locally. Confirm the distribution identifier and signing owner before distributing a build.
+
+## Run locally
+
+Use [Capacitor 8 for iOS](https://capacitorjs.com/docs/v8/ios), Node 22 or later, [Xcode 26 or later](https://developer.apple.com/xcode/resources/) and an installed iPhone Simulator runtime. Run these commands from the repository root.
+
+```sh
+npm ci
+npm test
+swift test --package-path ios-support/AmpleStorage
+npm run sync:ios
+open ios/App/App.xcodeproj
+```
+
+Select the **App** scheme and an iPhone simulator. Let Swift Package Manager resolve the packages, then run. Use `npm run sync:ios` after changing `www/` or plugins. The existing `npm run sync` still targets Android. Keep generated files under `App/App/public` and generated Capacitor configuration out of Git.
+
+For an unsigned build check with the simulator SDK, run the following from the repository root.
+
+```sh
+xcodebuild -project ios/App/App.xcodeproj -scheme App \
+  -configuration Debug -destination 'generic/platform=iOS Simulator' \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+## Recovery behavior
+
+- [AmpleBridgeViewController](App/App/AmpleBridgeViewController.swift) marks the phone copy as required before the page runs. It disables Capacitor logging to keep ledger contents out of bridge diagnostics. The [plugin](App/App/NestBackupPlugin.swift) exposes only `loadState` and `saveState`. It queues file operations off the UI thread.
+- The [storage package](../ios-support/AmpleStorage) writes the existing JSON to `Library/Application Support/Ample/nest-state.json` with atomic replacement. It requests complete file protection and marks the recovery directory as excluded from device backups. This is a second copy inside the app. **Deleting the app can remove both copies.** Keep a separate backup before deleting or reinstalling an app with data.
+- An absent file resolves to `{}`. An unreadable file rejects the read and pauses changes until the app can check it. A failed mirror does not undo a successful local expense. Retry the phone copy from Plan.
+- Identical bytes are safe to replay. A stale save, a schema downgrade or a conflicting timestamp leaves the existing file intact. A v1-to-v2 migration may retain the same timestamp. Explicit Undo and reset can clear data with a newer save. The shared script owns migration, business rules and conflict messages.
+
+## Test on an isolated iPhone simulator
+
+1. Open `ios-support/AmpleStorage/Package.swift` in Xcode, select an iPhone destination and run the tests. The backup exclusion check runs on Simulator. The protection test skips only when Simulator omits the protection class on an independent control file. Run it on a physical iPhone before release.
+2. Run the app with an empty test installation. Skip onboarding. With no network connection, start a ₹480 **Other** expense and enter **Dinner**. To reject the next local write, use Safari Web Inspector on the debug simulator while the form is open.
+
+   ```js
+   const originalSetItem = Storage.prototype.setItem
+   Storage.prototype.setItem = function (key, value) {
+     if (key === 'nest.v1') {
+       Storage.prototype.setItem = originalSetItem
+       throw new DOMException('Test write failure', 'QuotaExceededError')
+     }
+     return originalSetItem.call(this, key, value)
+   }
+   ```
+
+3. Tap Save. Confirm that the draft is intact. Retry once. Stop the app, relaunch it, then verify one Dinner row in Activity. Change the note, save, tap Undo and relaunch. The original expense must appear once.
+4. Compare the synthetic ledger with the phone copy using `(await Capacitor.Plugins.NestBackup.loadState()).json === localStorage.getItem('nest.v1')`. Check that Plan has no Android dated backup controls.
+5. In a disposable installation, preserve a copy of the synthetic file, make the test file unreadable and relaunch. Confirm that the app pauses writes and keeps the draft. Repair the file, tap **Retry phone check** and explicitly save. Check that recovery never replays the draft.

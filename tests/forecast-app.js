@@ -76,7 +76,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
   const elements = { '#main': main, '#side': null, '#projBody': projection, '#fItems': chips,
     '#tour': null, '.due-input:not([data-closed])': null };
   for (const id of ['budget', 'preview', 'budgetEditor', 'budgetAmount', 'budgetImpact', 'budgetError', 'budgetSave',
-    'budgetGoals', 'budgetGoalStatus', 'budgetGoalDetails', 'budgetPrefix',
+    'budgetGoals', 'budgetGoalStatus', 'budgetGoalDetails', 'budgetPrefix', 'recoveryStatus', 'ngName', 'ngPrice', 'ngBy',
     'sheet', 'sheetForm', 'sheetDiscard', 'fSave', 'fMore', 'fNote', 'fAmount', 'fDate', 'spendError', 'mirrorStatus', 'toast']) {
     elements['#' + id] = { ...element(), id };
   }
