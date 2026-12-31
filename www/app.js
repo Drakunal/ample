@@ -3425,6 +3425,17 @@
 
   function requestAdd(replace = false) {
     if (spendSession || backupBlocksAdd()) return;
+    if (requiresIPhoneCopy) {
+      // Navigating Home would replace the fields containing this draft.
+      if ((view === 'goals' && goalId === 'new') || (view === 'lent' && (lendForm || recvFor))) {
+        pendingAdd = false;
+        if (!undoFn) toast('Finish or cancel this form before adding a spend.');
+        return;
+      }
+      // A cold shortcut can arrive before the phone's newer plan. Binding a
+      // form to the old categories would make its first save stale.
+      if (!nativeReady) { pendingAdd = !readFailed; return; }
+    }
     if (budget || leavingLayer) { pendingAdd = true; deferWelcome(); return; }
     if (view !== 'home' || viewMonth !== thisMonth()) {
       view = 'home'; viewMonth = thisMonth(); render(true);
@@ -3756,12 +3767,20 @@
       readFailed = !nativeReady;
       recoveryStatus();
       if (budget) checkBudget();
+      // A failed check must leave Retry accessible. Repairing the copy or
+      // resuming later must never replay a failed launch request.
+      if (requiresIPhoneCopy && pendingAdd) {
+        pendingAdd = false;
+        if (nativeReady) requestAdd();
+      }
     }
     if (!fellBack) mirror();
     autoBackup();
   }
 
   /* ================= tours ================= */
+  const quickActionHint = android ? ' You can also long-press the Ample icon, or add the Add spend tile to your quick settings.'
+    : requiresIPhoneCopy ? ' On the Home Screen, touch and hold Ample, then tap Add spend.' : '';
   // The app tour runs on first launch; the Goals tour the first time someone opens Goals.
   const TOURS = {
     app: {
@@ -3769,7 +3788,7 @@
       steps: [
         { title: 'Welcome to Ample', text: 'Plan your month, log spends in seconds, and watch your savings grow toward the things you want. Here is a quick look around.' },
         { title: 'Start with your plan', text: 'In Plan, add your monthly income, then your fixed costs like rent and bills, your variable costs like groceries and eating out, and any investments.', target: '[data-nav] [data-view="plan"]' },
-        { title: 'Log a spend in seconds', text: `Tap Add spend, type the amount and pick what it was for.${android ? ' You can also long-press the Ample icon, or add the Add spend tile to your quick settings.' : ''} Lent someone money? Tap Lending, not spending in the same sheet.`, target: '.fab, .rail-add' },
+        { title: 'Log a spend in seconds', text: `Tap Add spend, type the amount and pick what it was for.${quickActionHint} Lent someone money? Tap Lending, not spending in the same sheet.`, target: '.fab, .rail-add' },
         { title: 'See how the month is going', text: 'Home shows what you are on track to save and how much you can still spend each day. Tap Pay when a fixed cost goes out, and Invest when an investment does.', target: '.hero' },
         { title: 'Goals, insights and backups', text: `Save toward a house, a car or a trip in Goals, and see your patterns and wealth in Insights. Swipe left or right to move between tabs. ${datedBackups ? 'Ample backs itself up to Documents/Ample.' : 'Copy or restore a backup in Plan.'}`, target: '[data-nav] [data-view="goals"]' },
       ],

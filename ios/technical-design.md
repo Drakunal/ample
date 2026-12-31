@@ -45,6 +45,14 @@ The native iPhone marker enables a separate scroll area for the category, date a
 
 Handle Add before navigating away from Plan. An open expense keeps its draft and focus. An active Files picker, file read, review, replacement or pasted backup takes priority over a deferred Add. Consume the request and give feedback. A budget edit alone can still defer one request. Native sheets do not create browser history entries, so a trailing history event after `#add` cannot close the sheet. None of these paths writes an expense. The existing save, mirror and Undo operations remain responsible for persistence.
 
+## Home Screen Add spend
+
+[Info.plist](App/App/Info.plist) declares one static [Home Screen action](https://developer.apple.com/documentation/uikit/add-home-screen-quick-actions). It carries no plan data. [SceneDelegate](App/App/SceneDelegate.swift) checks the bundle-specific type on both scene connection and an existing scene’s shortcut callback. It handles one delivery until that scene returns to the background. Unknown actions and a missing bridge return failure.
+
+The scene loads its own bridge if necessary and sends the existing `nest://add` message through the Capacitor App plugin’s retained `appUrlOpen` event. Capacitor can deliver it when the page installs its listener. The action sets no launch URL, registers no external scheme and stores no request on disk.
+
+The form takes a snapshot of the current plan. Opening it before recovery completes would leave a stale draft if a newer phone plan arrived. On iPhone the Add handler holds at most one request while the phone check runs. On success it checks the current screen again before opening the form. On failure it clears the request and leaves Retry visible. Manually entering a spend also consumes the pending request. Unsaved goal, loan and repayment forms keep their inputs. Ordinary app launches and the Android and browser entry points keep their existing behavior.
+
 ## Verification and rollback
 
 Use the [build and test instructions](README.md), [platform tests](../tests/platform-storage.test.js), [iPhone ledger tests](../tests/iphone-copy.test.js) and [Swift tests](../ios-support/AmpleStorage/Tests/AmpleStorageTests). Verify fresh, corrupt and recovered starts. Cover rejected local saves, failed mirrors, cold starts after creating budget lines and goals, clock rollback, Undo and file-only recovery. Compare the packaged shared assets and exercise Android and browser upgrades.
