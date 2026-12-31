@@ -37,6 +37,14 @@ The marked iPhone app exports the acknowledged local bytes. Import and paste sha
 
 A failed private replacement keeps the local commit. Ordinary retry cannot clear protected collections. An explicit replacement after a rejected retry checks both copies again. Undo uses the same safeguards with a fresh local revision. The incoming timestamp is for display only. The stored JSON shape and Android and web recovery protocols are unchanged.
 
+## Expense entry and interruptions
+
+On an iPhone SE with 16 categories, tapping the center of **0** after **4** and **8** could save ₹48. The sticky action covered that part of the keypad even though the key still had a valid accessibility frame. [Issue #26](https://github.com/Drakunal/ample/issues/26) covers this and interruptions during entry.
+
+The native iPhone marker enables a separate scroll area for the category, date and note fields. The keypad and action occupy their own space in the form. The form can still scroll if the keyboard or a long error leaves too little room. Web and Android keep the existing layout through `display: contents` on the field wrapper. Only the visible iPhone budget dialog owns the toast so the expense Undo button remains in the accessibility tree.
+
+Handle Add before navigating away from Plan. An open expense keeps its draft and focus. An active Files picker, file read, review, replacement or pasted backup takes priority over a deferred Add. Consume the request and give feedback. A budget edit alone can still defer one request. Native sheets do not create browser history entries, so a trailing history event after `#add` cannot close the sheet. None of these paths writes an expense. The existing save, mirror and Undo operations remain responsible for persistence.
+
 ## Verification and rollback
 
 Use the [build and test instructions](README.md), [platform tests](../tests/platform-storage.test.js), [iPhone ledger tests](../tests/iphone-copy.test.js) and [Swift tests](../ios-support/AmpleStorage/Tests/AmpleStorageTests). Verify fresh, corrupt and recovered starts. Cover rejected local saves, failed mirrors, cold starts after creating budget lines and goals, clock rollback, Undo and file-only recovery. Compare the packaged shared assets and exercise Android and browser upgrades.

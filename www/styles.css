@@ -1251,6 +1251,40 @@ div.callout.slim.ahead { cursor: default; }
   .sheet-panel .save { min-height: 48px; }
 }
 @media (max-height: 660px) { .keypad button { height: 36px; font-size: 22px; } .when .chip, .when .note-input { height: 36px; min-height: 36px; } }
+
+/* Keep the original flex layout on web and Android. On iPhone the fields
+   scroll between the amount and keypad. Save never floats over a digit.
+   The whole sheet can still scroll if the keyboard leaves very little room. */
+#spendFields { display: contents; }
+.iphone #sheetForm { gap: 8px; scroll-padding: 6px; }
+.iphone #spendFields {
+  display: flex; flex-direction: column; gap: inherit; min-height: 64px;
+  overflow-y: auto; overscroll-behavior: contain; scroll-padding: 4px;
+  margin: -4px; padding: 4px;
+}
+.iphone #spendFields > *, .iphone .sheet-grab, .iphone .amount, .iphone .keypad { flex: none; }
+.iphone .spend-actions { position: static; box-shadow: none; }
+.iphone .lend-link { margin: 0; }
+.iphone .when { gap: inherit; }
+.iphone .when .chip, .iphone .note-input, .iphone .keypad button, .iphone .sheet-head .link {
+  min-height: 44px; min-width: 44px;
+}
+.iphone .amount { align-items: baseline; padding: 0; }
+.iphone #fAmount { font-size: min(var(--amount-size, 56px), calc((100vw - 84px) / (var(--digits, 1) * .6))); }
+.iphone .keypad button { max-height: 50px; }
+@media (max-height: 820px) {
+  .iphone #sheetForm { --amount-size: 48px; }
+}
+@media (max-height: 740px) {
+  .iphone #sheetForm { --amount-size: 40px; --gut: 14px; gap: 4px; padding-bottom: calc(var(--sab) + 8px); }
+  .iphone .sheet-grab { padding-top: 4px; }
+  .iphone #spendFields { gap: 2px; }
+  .iphone #fItems { row-gap: 4px; }
+  .iphone .when, .iphone .when .chips.tight, .iphone .keypad { gap: 4px; }
+  .iphone .when .chips.tight .chip { padding: 0 6px; }
+  .iphone #fNote { height: auto; min-height: 44px; padding-block: 8px; }
+}
+
 /* The month in a goal deposit needs room for "December 2026" */
 .dep { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) auto; gap: 8px; }
 

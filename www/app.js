@@ -1391,6 +1391,7 @@
     budget = { month: nextMonth(), baseline: localCopy };
     $('.app').inert = $('.tabbar').inert = $('.fab').inert = true;
     $('#budget').hidden = false;
+    if (requiresIPhoneCopy) $('#budget').setAttribute('aria-owns', 'toast');
     $('#budget').scrollTop = 0;
     renderPreview();
     checkBudget();
@@ -1401,6 +1402,7 @@
   function closePreview(fromPop = false) {
     budget = null;
     $('#budget').hidden = true;
+    if (requiresIPhoneCopy) $('#budget').removeAttribute('aria-owns');
     $('#preview').innerHTML = '';
     $('.app').inert = $('.tabbar').inert = $('.fab').inert = false;
     $('[data-act="preview"]')?.focus({ preventScroll: true });
@@ -2249,6 +2251,25 @@
   $('#keypad').innerHTML = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back']
     .map(k => `<button type="button" data-act="key" data-k="${k}" ${k === 'back' ? 'class="back" aria-label="Delete digit"' : ''}>${k === 'back' ? '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7 6-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' : k}</button>`).join('');
 
+  if (requiresIPhoneCopy) {
+    sheet.classList.add('iphone');
+    $('#fNote').setAttribute('enterkeyhint', 'done');
+    // Focusing the note hides the categories, resetting the scroll offset.
+    // Once they return, keep the note in view without moving focus.
+    $('#fNote').addEventListener('blur', () => {
+      const session = spendSession;
+      if (!session) return;
+      requestAnimationFrame(() => {
+        if (session !== spendSession) return;
+        const fields = $('#spendFields');
+        fields.scrollTop = fields.scrollHeight;
+      });
+    });
+    $('#keypad [data-k="."]').setAttribute('aria-label', 'Decimal point');
+    // An invisible dialog owning the toast can hide Undo from VoiceOver.
+    $('#budget').removeAttribute('aria-owns');
+  }
+
   function chipOrder() {
     const since = daysAgoISO(90), uses = Object.create(null);
     S.entries.forEach(e => { if (e.date >= since) uses[e.itemId] = (uses[e.itemId] || 0) + 1; });
@@ -2337,6 +2358,7 @@
   function renderAmt(bump) {
     const el = $('#fAmount');
     el.textContent = fmtAmt(sh.amt);
+    if (requiresIPhoneCopy) el.style.setProperty('--digits', el.textContent.length);
     el.classList.toggle('empty', !sh.amt);
     if (bump) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
     const n = toNum(sh.amt);
@@ -2378,6 +2400,7 @@
     renderDate(); renderAmt(false);
     renderChips(ranked);
     $('.sheet-panel').scrollTop = 0;
+    if (requiresIPhoneCopy) $('#spendFields').scrollTop = 0;
     sheet.style.setProperty('--drag', '0px');
     sheet.classList.add('open');
     clearTimeout(toastTimer); $('#toast').classList.remove('show'); undoFn = null;
@@ -2449,7 +2472,9 @@
     history.back();
   }
   window.addEventListener('popstate', () => {
-    if (hashLink()) return;
+    // Native iPhone sheets never push history. A late popstate after a
+    // consumed hashchange must not dismiss the draft or its confirmation.
+    if (hashLink() || requiresIPhoneCopy) return;
     layerPosition = position();
     const state = history.state;
     const owned = state?.session === bootAt;
@@ -2806,17 +2831,20 @@
   }
   // Keep the manual input when the native picker isn't registered. Bind the
   // selected file to the saved plan at launch, just like the native path.
+  if (requiresIPhoneCopy) $('#restoreFile').addEventListener('cancel', () => { fileSelection = null; });
   async function readManualFile(file) {
     const selection = fileSelection;
     if (!selection) return;
-    if (file.size > IPHONE_BACKUP_BYTES) return fileMessage('Choose a backup of 8 MiB or less.', 'restore-file');
     try {
+      if (file.size > IPHONE_BACKUP_BYTES) return fileMessage('Choose a backup of 8 MiB or less.', 'restore-file');
       const bytes = await file.arrayBuffer();
       if (fileSelection === selection && canTransfer(selection.baseline)) {
         inspectTransfer(new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'restore-file');
       }
     } catch {
       if (fileSelection === selection) fileMessage('Could not read that file.', 'restore-file');
+    } finally {
+      if (fileSelection === selection) fileSelection = null;
     }
   }
   function phoneJSON(result) {
@@ -2973,9 +3001,11 @@
     'lent-settled': () => { showSettled = !showSettled; render(); },
     prev: () => { if (viewMonth <= firstMonth()) return; viewMonth = addMonths(viewMonth, -1); selectedDow = -1; haptic(); render(true, -1); },
     next: () => { if (viewMonth < maxView()) { viewMonth = addMonths(viewMonth, 1); selectedDow = -1; haptic(); render(true, 1); } },
-    add: t => openSheet(t.dataset.item, null, toNum(t.dataset.amt || 0), t),
+    add: t => {
+      if (!backupBlocksAdd()) openSheet(t.dataset.item, null, toNum(t.dataset.amt || 0), t);
+    },
     edit: t => { const e = S.entries.find(x => x.id === t.dataset.id); if (e) openSheet(null, e, null, t); },
-    'sheet-close': () => closeSheet(),
+    'sheet-close': () => requiresIPhoneCopy ? dismissSpend() : closeSheet(),
     'dismiss-spend': () => dismissSpend(),
     'keep-spend': keepSpend,
     'discard-spend': () => closeSheet(),
@@ -3343,6 +3373,11 @@
       return;
     }
     if (e.isComposing) return;
+    if (requiresIPhoneCopy && ae?.id === 'fNote' && (e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault();
+      $('#sheetForm').focus({ preventScroll: true });
+      return;
+    }
     if (e.key === 'Escape') { e.preventDefault(); dismissSpend(); return; }
     if (e.key === 'Tab') {
       // Leave the date input's native day/month/year navigation intact.
@@ -3373,8 +3408,23 @@
   });
 
   /* ================= Add spend shortcuts ================= */
+  // Rendering Home invalidates a Files review. Consume the request here so
+  // it can't open an expense later against a newly restored plan.
+  function backupBlocksAdd() {
+    if (!requiresIPhoneCopy || view !== 'plan') return false;
+    let message;
+    if (fileJob || fileSelection || fileReview) message = 'Finish or cancel the backup first.';
+    else if ($('#backupText')?.value?.trim()) message = 'Review or clear the pasted backup first.';
+    else return false;
+    pendingAdd = false;
+    // Plan may be scrolled away or behind Preview. Don't replace an Undo.
+    if (undoFn) fileMessage(message);
+    else toast(message);
+    return true;
+  }
+
   function requestAdd(replace = false) {
-    if (spendSession) return;
+    if (spendSession || backupBlocksAdd()) return;
     if (budget || leavingLayer) { pendingAdd = true; deferWelcome(); return; }
     if (view !== 'home' || viewMonth !== thisMonth()) {
       view = 'home'; viewMonth = thisMonth(); render(true);
@@ -3459,7 +3509,7 @@
   let wide = matchMedia('(min-width: 960px)').matches;
   // The sticky footer grows when a name wraps or a save fails. Keep keyboard
   // focus clear of the actual footer, including at increased text sizes.
-  if (window.ResizeObserver) {
+  if (!requiresIPhoneCopy && window.ResizeObserver) {
     const actions = $('.spend-actions');
     new ResizeObserver(() => {
       $('#sheetForm').style.setProperty('--action-height', actions.offsetHeight + 'px');
