@@ -1,7 +1,52 @@
 // Run with Chromium and WebKit installed. Each engine gets a fresh browser profile.
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { nest } = require('./iphone-fixtures');
 const { chromium, webkit } = require(process.env.PW || 'playwright');
+
+// Seed a v1 startup, not a file import. Read real browser storage across reloads.
+async function exerciseReset(page, undo) {
+  const state = () => page.evaluate(() => ({
+    plan: JSON.parse(localStorage.getItem('nest.v1')),
+    original: localStorage.getItem('nest.v1.pre-goals'),
+    unreadable: localStorage.getItem('nest.v1.unreadable'),
+    tour: localStorage.getItem('nest.tourDone')
+  }));
+  await page.evaluate(raw => {
+    localStorage.setItem('nest.v1', raw);
+    localStorage.setItem('nest.v1.unreadable', '{');
+  }, nest);
+  await page.reload();
+  const before = await state();
+  assert.equal(before.plan.version, 2);
+  assert.equal(before.plan.entries.length, 1);
+  assert.equal(before.original, nest);
+  assert.equal(before.unreadable, '{');
+  assert.equal(before.tour, '1');
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  // Respect the post-render tap guard before starting the two-step confirmation.
+  await page.clock.fastForward(400);
+  const reset = page.locator('[data-act=reset]');
+  await reset.click();
+  assert.equal(await reset.getAttribute('data-armed'), '1');
+  assert.deepEqual(await state(), before);
+  await reset.click();
+  const after = await state();
+  assert.deepEqual(after.plan.entries, []);
+  assert.deepEqual(after.plan.goals, []);
+  assert.equal(after.original, null);
+  assert.equal(after.unreadable, null);
+  if (undo) {
+    await page.clock.fastForward(100);
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  }
+  await page.reload();
+  const reopened = await state();
+  const expected = undo ? before.plan : after.plan;
+  if (undo) assert.ok(reopened.plan.savedAt > after.plan.savedAt);
+  else assert.equal(reopened.plan.savedAt, after.plan.savedAt);
+  assert.deepEqual(reopened, { ...after, plan: { ...expected, savedAt: reopened.plan.savedAt } });
+}
 
 async function exercise(engine, viewport) {
   const browser = await engine.launch();
@@ -55,8 +100,10 @@ async function exercise(engine, viewport) {
     assert.equal(await row.locator('small').textContent(), 'Dinner');
     assert.equal(await row.locator('.amt').textContent(), '₹480');
     assert.deepEqual(await entries(), saved);
+    await exerciseReset(page, true);
+    await exerciseReset(page, false);
     assert.deepEqual(errors, []);
-    console.log(engine.name(), browser.version(), 'passed save failure, retry and reload');
+    console.log(engine.name(), browser.version(), 'passed save failure, retry, legacy reset, Undo and reload');
   } finally {
     await browser.close();
   }

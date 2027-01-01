@@ -291,7 +291,7 @@
   let fellBack = false;
   // Preserve the exact bytes read even if the startup normalization write fails.
   // A new installation has no key, while an unreadable record still occupies it.
-  let localCopy = null;
+  let localCopy = null, unreadableAtLoad = null;
   function load() {
     let raw = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { /* storage unavailable */ }
@@ -308,6 +308,8 @@
       // Keep the unreadable copy aside instead of silently replacing it.
       try { if (localStorage.getItem(KEY + '.unreadable') !== raw) localStorage.setItem(KEY + '.unreadable', raw); } catch (e) { /* best effort */ }
     }
+    // Only an explicit reset may replace these same unreadable bytes.
+    unreadableAtLoad = raw;
     fellBack = true;
     return defaults();
   }
@@ -380,6 +382,8 @@
         // can still detect a different file at the same revision.
         const copy = initialIPhoneCopy?.normalized === json ? initialIPhoneCopy.original : json;
         const request = { json: copy, force: !!opts.force };
+        if (android && opts.resetCleanup) request.resetCleanup = opts.resetCleanup;
+        if (android && opts.ackCleanup) request.ackCleanup = opts.ackCleanup;
         if (copyRetry && copyRetry.baseline === json) request.expectedJSON = copyRetry.expected;
         const result = await NB.saveState(request);
         written = requiresIPhoneCopy ? result?.written === true : result?.written !== false;
@@ -416,6 +420,7 @@
       localStorage.setItem(KEY, json);
     } catch (e) { return false; }
     localCopy = json;
+    unreadableAtLoad = null;
     if (initialIPhoneCopy && initialIPhoneCopy.normalized !== json) initialIPhoneCopy = null;
     if (copyRetry && copyRetry.baseline !== json) copyRetry = null;
     // Inline edits can change the plan without rendering the whole screen.
@@ -1337,7 +1342,7 @@
       </section>
       <section class="section danger-zone rv" style="--i:5">
         <div class="sec-head"><h2>Start over</h2></div>
-        <div class="pane"><p class="muted" style="font-size:14px;margin-bottom:12px">Erases every spend, goal and budget line ${native ? 'on this device' : 'in this browser'}${datedBackups ? ', after saving one last backup' : ''}.</p>
+        <div class="pane"><p class="muted" style="font-size:14px;margin-bottom:12px">Clears your plan and old local copies kept for migration or recovery. Undo restores only the plan. ${datedBackups ? 'Ample tries to save one last backup first. ' : ''}Saved backup files are kept.</p>
           <button class="secondary danger" data-act="reset">Start over</button></div>
       </section>`;
   }
@@ -1520,11 +1525,11 @@
   // Check the actual saved content too. A storage event from another tab can
   // arrive after a tap, and two saves can share the same millisecond.
   const planChanged = 'Your plan changed. Review the latest amounts before editing.';
-  function storageProblem(baseline) {
+  function storageProblem(baseline, stored = baseline) {
     if (!nativeReady) return readingPhone ? 'Still checking the copy on this phone. Try again in a moment.'
       : 'Could not check the copy on this phone. Try again.';
     try {
-      if (localCopy !== baseline || localStorage.getItem(KEY) !== baseline) {
+      if (localCopy !== baseline || localStorage.getItem(KEY) !== stored) {
         return planChanged;
       }
     } catch (e) { return 'Could not read your saved plan. Try again.'; }
@@ -2534,12 +2539,12 @@
     return { entries: next, id };
   }
 
-  function commitSpend(candidate) {
-    candidate.savedAt = editTime();
+  function commitPlan(candidate, { savedAt = editTime(), resetCleanup } = {}) {
+    candidate.savedAt = savedAt;
     if (!persistLocal(candidate)) return false;
     S = candidate;
     fellBack = false;
-    mirror({ force: true });
+    mirror({ force: true, resetCleanup });
     return true;
   }
 
@@ -2576,7 +2581,7 @@
     let before;
     try { before = JSON.stringify(S); } catch (e) { return spendError(); }
     session.saving = true;
-    if (!commitSpend({ ...S, entries: draft.entries })) {
+    if (!commitPlan({ ...S, entries: draft.entries })) {
       session.saving = false;
       return spendError();
     }
@@ -2659,6 +2664,18 @@
     if (undoStack.length > 10) undoStack.shift();
     showUndo(msg);
   }
+  function undoCommit(previous, baseline, retry, options) {
+    const problem = storageProblem(baseline);
+    if (problem === planChanged) {
+      toast('Saved data changed. Reopen Ample before editing.');
+      return false;
+    }
+    if (problem || !commitPlan(previous, options)) {
+      toast(problem || 'Couldn’t undo. Changes are still saved.', false, retry, true);
+      return false;
+    }
+    return true;
+  }
   function showUndo(msg, ok) {
     const baseline = localCopy;
     const u = undoStack[undoStack.length - 1];
@@ -2666,12 +2683,7 @@
       if (!u || u !== undoStack[undoStack.length - 1]) return;
       const previous = JSON.parse(u.before);
       if (u.spend) {
-        const problem = storageProblem(baseline);
-        if (problem === planChanged) { toast('Saved data changed. Reopen Ample before editing.'); return; }
-        if (problem || !commitSpend(previous)) {
-          toast(problem || 'Couldn’t undo. Changes are still saved.', false, undo, true);
-          return;
-        }
+        if (!undoCommit(previous, baseline, undo)) return;
       } else S = previous;
       undoStack.pop();
       if (u.afterUndo) u.afterUndo();
@@ -2930,6 +2942,95 @@
   async function snapshot() {
     if (!datedBackups || !nativeReady) return;
     try { await NB.backupNow({ json: JSON.stringify(S), force: true }); } catch (e) { /* best effort */ }
+  }
+  const resetKeys = [KEY + '.pre-goals', KEY + '.unreadable'];
+  function removeResetCopies() {
+    let removed = true;
+    for (const key of resetKeys) {
+      try { localStorage.removeItem(key); } catch { removed = false; }
+    }
+    return removed;
+  }
+
+  // Android may persist the private reset before WebView flushes localStorage.
+  // Bind a retry to the exact reset and old copies without sending their contents
+  // to the bridge. Older bridges can ignore the optional fingerprint.
+  async function resetFingerprint(json, copies) {
+    if (!copies.some(value => value !== null) || !window.crypto?.subtle) return null;
+    const bytes = new TextEncoder().encode(JSON.stringify([json, ...copies]));
+    const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function androidResetOptions(plan, copies) {
+    // A stale WebView batch can have a future timestamp after a clock change.
+    // The confirmed reset and its immediate Undo both need to win on relaunch.
+    const savedAt = Math.max(Date.now(), (S.savedAt || 0) + 1);
+    try {
+      const resetCleanup = await resetFingerprint(JSON.stringify({ ...plan, savedAt }), copies);
+      return { savedAt, resetCleanup };
+    } catch { return { savedAt }; } // Ordinary cleanup still works without Web Crypto.
+  }
+
+  async function resumeResetCleanup(json, fingerprint) {
+    try {
+      const copies = resetKeys.map(key => localStorage.getItem(key));
+      // A cold load that no longer has either old key can retire the receipt.
+      // A pause or a second kill during recovery must leave it available.
+      if (copies.every(value => value === null)) return fingerprint;
+      const match = await resetFingerprint(json, copies);
+      if (!match || localCopy !== json || localStorage.getItem(KEY) !== json ||
+          resetKeys.some((key, i) => localStorage.getItem(key) !== copies[i])) return;
+      if (match !== fingerprint) return fingerprint;
+      if (!removeResetCopies()) toast('Could not remove all old local copies.');
+    } catch { /* If comparison is unavailable, leave recovery data alone. */ }
+  }
+
+  let resetting = false;
+  async function startOver(button) {
+    if (resetting) return;
+    if (button.dataset.armed !== '1') {
+      button.dataset.armed = '1';
+      button.textContent = 'Tap again to start over';
+      setTimeout(() => { button.dataset.armed = ''; button.textContent = 'Start over'; }, 6000);
+      return;
+    }
+    button.dataset.armed = '';
+    button.textContent = 'Start over';
+    const baseline = localCopy, stored = fellBack ? unreadableAtLoad : baseline;
+    const problem = storageProblem(baseline, stored);
+    if (problem) return toast(problem);
+    const next = defaults();
+    let copies, options;
+    if (datedBackups) {
+      resetting = true;
+      try {
+        await snapshot();
+        copies = resetKeys.map(key => localStorage.getItem(key));
+        options = await androidResetOptions(next, copies);
+      } catch { return toast('Could not check the old local copies. Try again.'); }
+      finally { resetting = false; }
+      // The Android backup may finish after another edit or a change in another tab.
+      const changed = storageProblem(baseline, stored);
+      if (changed) return toast(changed);
+    }
+
+    const previous = S;
+    if (!commitPlan(next, options)) return toast('Could not start over. Your plan is unchanged.');
+    // Remove only these two keys after the local ledger write succeeds.
+    const removed = removeResetCopies();
+    goalId = pendingRestore = null;
+    undoStack.length = 0;
+    render();
+    lockUntil = Date.now() + 700;
+    // Keep the old plan only for this Undo. A later edit must not offer it again.
+    const resetCopy = localCopy;
+    async function undoReset() {
+      // Bind the retry to the exact restored plan if Undo beats WebView's flush.
+      const undoOptions = copies ? await androidResetOptions(previous, copies) : undefined;
+      if (undoCommit(previous, resetCopy, undoReset, undoOptions)) render();
+    }
+    toast(removed ? 'Started over' : 'Started over. Could not remove all old local copies.', false, undoReset);
   }
   const refreshPlan = () => {
     const el = $('#planTotals'); if (el) { el.classList.add('static'); el.innerHTML = planTotals(); }
@@ -3246,10 +3347,7 @@
       if (requiresIPhoneCopy) return inspectTransfer(raw, 'restore');
       restoreFrom(raw);
     },
-    reset: t => {
-      if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again to erase all'; setTimeout(() => { t.dataset.armed = ''; t.textContent = 'Start over'; }, 6000); return; }
-      snapshot().finally(() => withUndo('Started over', () => { S = defaults(); goalId = null; try { localStorage.removeItem(KEY + '.unreadable'); } catch (e) { /* ignore */ } }));
-    },
+    reset: startOver,
     undo: () => { if (undoFn && !budget?.item) { const f = undoFn; undoFn = null; $('#toast').classList.remove('show'); f(); haptic(); } },
   };
 
@@ -3723,6 +3821,7 @@
   }
   async function reconcile() {
     if (nativeReady || readingPhone) return;
+    let ackCleanup;
     readingPhone = true;
     if (budget) checkBudget();
     try {
@@ -3747,6 +3846,9 @@
           fellBack = false; persistLocal();
           restored = true;
           if (bootFellBack && [n.entries, n.items, n.sources, n.goals, n.invest, n.loans].some(x => x.length)) toast('Your data was restored from the copy on this phone');
+        }
+        if (android && typeof r.resetCleanup === 'string') {
+          ackCleanup = await resumeResetCleanup(r.json, r.resetCleanup);
         }
         if (preserveBytes) {
           const normalized = JSON.stringify(n);
@@ -3774,7 +3876,7 @@
         if (nativeReady) requestAdd();
       }
     }
-    if (!fellBack) mirror();
+    if (!fellBack) mirror({ ackCleanup });
     autoBackup();
   }
 
