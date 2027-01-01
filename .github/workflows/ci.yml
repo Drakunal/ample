@@ -1,0 +1,107 @@
+name: Platform checks
+
+# Each required job must report a result, including for documentation-only PRs.
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CAPACITOR_TELEMETRY_DISABLED: '1'
+
+jobs:
+  ios:
+    name: iOS CI
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Run shared tests
+        run: |
+          npm ci
+          npm test
+
+      - name: Check expense entry in WebKit
+        run: |
+          tools="$RUNNER_TEMP/webkit"
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund playwright@1.65.1
+          "$tools/node_modules/.bin/playwright" install webkit
+          PW="$tools/node_modules/playwright" node tests/iphone-spend-layout.cjs
+
+      - name: Test storage and verify unsigned app bundles
+        run: bash ios/ci/check.sh
+
+      - name: Detect changes to tracked files during sync and build
+        run: git diff --exit-code HEAD --
+
+  android:
+    name: Android CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Test Android navigation, persistence and recovery
+        run: |
+          npm ci
+          node --test tests/platform-storage.test.js tests/phone-recovery.test.js \
+            tests/spend-entry.test.js tests/spend-picker.test.js tests/spend-save.test.js
+
+      - name: Build and inspect the debug APK
+        run: |
+          npm run sync
+          (cd android && ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest)
+          python3 tests/android-bundle.py
+          git diff --exit-code HEAD --
+
+  web:
+    name: Web CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Run shared tests
+        run: |
+          npm ci
+          npm test
+
+      - name: Check failed saves, retry and reload in Chromium and WebKit
+        run: |
+          tools="$RUNNER_TEMP/browsers"
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund playwright@1.65.1
+          "$tools/node_modules/.bin/playwright" install --with-deps chromium webkit
+          PW="$tools/node_modules/playwright" node tests/web-smoke.cjs

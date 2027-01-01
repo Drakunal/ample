@@ -22,6 +22,7 @@ If you find a security problem, open an issue that says only that you found one,
    ```
 
 4. Open a pull request that says what changed and why. For visual changes, add before and after screenshots in light and dark mode.
+5. Check the results for **iOS CI**, **Android CI** and **Web CI** on your latest commit. The [platform checks guide](docs/platform-checks.md) explains how to reproduce failures locally.
 
 Looking for something to do? The open items in [BACKLOG.md](BACKLOG.md) are a good start, especially the ones under "Polish".
 
