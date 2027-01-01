@@ -9,7 +9,7 @@ const migrationKey = 'nest.v1.pre-goals', unreadableKey = 'nest.v1.unreadable';
 
 for (const undo of [true, false]) {
   const path = undo ? 'Start over and immediate Undo' : 'completed Start over';
-  test('iPhone v1 startup followed by ' + path + ' survives cold launch', async t => {
+  test('iPhone v1 startup followed by ' + path + ' survives cold launch', async () => {
     // Boot with v1 WebView bytes to exercise startup migration. A separate
     // unreadable key from an earlier failure controls for removeItem.
     const store = phoneStore();
@@ -33,6 +33,7 @@ for (const undo of [true, false]) {
     assert.deepEqual(app.saved(), before);
     assert.equal(store.json, app.storage.raw());
     assert.equal(app.storage.copies.get(unreadableKey), '{');
+    assert.equal(app.storage.copies.get(migrationKey), raw);
     app.tap(button);
     await settle();
     const reset = app.saved();
@@ -45,6 +46,7 @@ for (const undo of [true, false]) {
     assert.equal(store.writes.at(-1).force, true);
     assert.equal(store.json, app.storage.raw());
     assert.equal(app.storage.copies.has(unreadableKey), false);
+    assert.equal(app.storage.copies.has(migrationKey), false);
     assert.match(app.get('#toast').innerHTML, /data-act="undo"/);
 
     if (undo) {
@@ -60,7 +62,6 @@ for (const undo of [true, false]) {
     assert.deepEqual(reopened.plan(), app.saved());
     assert.equal(store.json, reopened.storage.raw());
     assert.equal(reopened.storage.copies.has(unreadableKey), false);
-    // Record retention without requiring a particular policy after reset.
-    t.diagnostic('Original v1 copy present after relaunch = ' + (reopened.storage.copies.get(migrationKey) === raw));
+    assert.equal(reopened.storage.copies.has(migrationKey), false);
   });
 }

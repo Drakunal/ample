@@ -13,7 +13,7 @@ node tests/iphone-fixtures.js "$work/fixtures"
 
 The [generator](../tests/iphone-fixtures.js) creates Nest v1 and Ample v2 plans spanning December 2025 and January 2026, plus malformed, unsupported, oversized and excessively nested JSON. Use a private local Files folder and only fictional data. Keep test files out of Git and issue attachments.
 
-`npm test` runs [offline recovery](../tests/phone-recovery.test.js), [reset](../tests/iphone-reset.test.js) and [transfer](../tests/iphone-portability.test.js) regressions with simulated bridges. The tests count edits, compare both copies and check historical balances. Record Simulator, browser, emulator and physical results separately.
+`npm test` runs [offline recovery](../tests/phone-recovery.test.js), [iPhone reset](../tests/iphone-reset.test.js), [shared Start over](../tests/start-over.test.js) and [transfer](../tests/iphone-portability.test.js) regressions with simulated bridges. The tests count edits, compare both copies and check historical balances. Record Simulator, browser, emulator and physical results separately.
 
 ## Stop for approval before setup
 
@@ -117,8 +117,14 @@ Repeat the [Home Screen checks](README.md#add-spend-from-the-home-screen) cold a
 
 Use two independent fresh containers. After the first empty phone check, confirm both ledgers are absent. In Web Inspector set `nest.v1` to the exact text of the generated `nest-v1.json` and `nest.v1.unreadable` to a separate invalid control such as `{`. Reload and verify v2 migration and the original revision before any edit. A Files import exercises a different path.
 
-1. Confirm **Start over**, immediately tap **Undo**, then relaunch. Check that both copies restore the migrated plan with a newer revision.
-2. From the other fixture confirm **Start over**, wait for both writes and relaunch. Confirm no prior records return. For both paths record presence of the active ledger, recovery file, `nest.v1.pre-goals`, unreadable control, clipboard and independent exports separately. The migration copy may survive. The maintainer must decide retention before making erasure claims.
+After migration, check that `nest.v1.pre-goals` exactly matches the v1 fixture. Tap **Start over** once. Both old keys and both active copies must remain unchanged. Use the second tap to confirm.
+
+1. Immediately tap **Undo**, wait for both writes and relaunch. The WebView ledger and recovery file must agree on the migrated plan at a newer revision.
+2. In the other container, complete **Start over** without Undo. Wait for both writes and relaunch. Both active copies must agree on a fresh plan. No prior records should return.
+3. In each case check that `nest.v1.pre-goals` and `nest.v1.unreadable` are absent after reset and after relaunch. Undo restores only the plan. Record unrelated settings, independent exports and the clipboard separately. Start over leaves user-owned copies alone.
+4. Repeat with a rejected local ledger write. Expect a visible failure and unchanged active and fallback copies. Retry after removing the fault. Block removal of one fallback key in a separate run. Expect a warning, a fresh active plan and removal of the other key. Clear the fault and confirm Start over again to retry cleanup.
+
+These checks cover the values Ample can read. They cannot establish secure erasure from the underlying storage or its backups.
 
 Compare the [privacy declarations](release-readiness.md#privacy-review) in the built app and both frameworks with behavior. Check bridge logging remains disabled. Search local diagnostics for a unique fictional note and observe connections during offline and connected use. Distinguish provider and OS traffic from Ample. Report unexpected exposure [privately](../CONTRIBUTING.md#reporting-a-bug-or-suggesting-an-idea).
 

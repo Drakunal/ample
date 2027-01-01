@@ -174,6 +174,7 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
         backup = value;
       },
       removeItem(key) {
+        if (storage.removalBlocked === key) throw new Error('Removal blocked');
         if (key !== 'nest.v1') { storage.copies.delete(key); return; }
         if (storage.blocked) throw new Error('Storage unavailable');
         if (backup !== null) storage.writes++;

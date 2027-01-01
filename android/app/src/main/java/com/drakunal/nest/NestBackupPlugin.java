@@ -1,5 +1,7 @@
 package com.drakunal.nest;
 
+import android.content.SharedPreferences;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -9,6 +11,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 /** Bridge for the web layer: mirror the data, read it back, back up on demand, report status. */
 @CapacitorPlugin(name = "NestBackup")
 public class NestBackupPlugin extends Plugin {
+    private static final String RESET_CLEANUP = "resetCleanup";
 
     @Override
     public void load() {
@@ -20,7 +23,18 @@ public class NestBackupPlugin extends Plugin {
         String json = call.getString("json");
         if (json == null) { call.reject("Missing data"); return; }
         try {
-            boolean written = BackupStore.writeState(getContext(), json, call.getBoolean("force", false));
+            boolean force = call.getBoolean("force", false);
+            String fingerprint = call.getString(RESET_CLEANUP);
+            SharedPreferences prefs = BackupStore.prefs(getContext());
+            // WebView can lose its final batch on force-stop. Keep only a digest in
+            // backup-excluded preferences, never in the plan or a dated export.
+            boolean reset = force && fingerprint != null && fingerprint.matches("[0-9a-f]{64}");
+            if (reset) prefs.edit().putString(RESET_CLEANUP, fingerprint).commit();
+            boolean written = BackupStore.writeState(getContext(), json, force);
+            String ack = call.getString("ackCleanup");
+            if (written && !reset && ack != null && ack.equals(prefs.getString(RESET_CLEANUP, null))) {
+                prefs.edit().remove(RESET_CLEANUP).apply();
+            }
             JSObject r = new JSObject();
             r.put("written", written);
             call.resolve(r);
@@ -34,7 +48,11 @@ public class NestBackupPlugin extends Plugin {
         try {
             JSObject r = new JSObject();
             String json = BackupStore.readState(getContext());
-            if (json != null) r.put("json", json);
+            if (json != null) {
+                r.put("json", json);
+                String pending = BackupStore.prefs(getContext()).getString(RESET_CLEANUP, null);
+                if (pending != null) r.put(RESET_CLEANUP, pending);
+            }
             call.resolve(r);
         } catch (Exception e) {
             call.reject("Could not read", e);
