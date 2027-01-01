@@ -39,9 +39,8 @@ Confirm an accessible in-app policy link and a public policy URL with the owner 
 ## Device and distribution decisions
 
 1. Agree on the signing owner and permanent [bundle ID](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/) before the first upload. The existing development identifier is `com.drakunal.nest`. Keep personal signing settings, profiles, credentials and device identifiers outside the repository.
-2. Use an isolated signed installation with a fictional plan. Record the commit, iPhone model, iOS version and results. Run the storage tests on the phone. Check protection and backup exclusion after replacement, lock during a pending operation, unlock and confirm recovery without overwriting a newer plan.
-3. Repeat the [offline save and retry checks](README.md#test-on-an-isolated-iphone-simulator) and [shortcut checks](README.md#add-spend-from-the-home-screen). Verify one saved entry after relaunch. Exercise Files export, cancellation, provider interruption, restore preview and Undo. Check larger text, keyboard dismissal and spoken VoiceOver on both success and failure.
-4. Review the build number, privacy disclosures, support contact, beta audience and rollback plan with the maintainer before requesting a [TestFlight build](https://developer.apple.com/testflight/). Keep test plans, backups and signing material out of issue attachments.
+2. Follow the [physical iPhone procedure](device-validation.md) for approval, isolated Debug installs, protection tests, lock recovery, injected failures, Files transfers, accessibility and reset. Use fictional data and [record each run](device-validation.md#record-each-run). Keep incomplete hardware checks open.
+3. Review the build number, privacy disclosures, support contact, beta audience and rollback plan with the maintainer before requesting a [TestFlight build](https://developer.apple.com/testflight/). Keep test plans, backups and signing material out of issue attachments.
 
 ## Rollback
 

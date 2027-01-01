@@ -1,36 +1,13 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { openApp } = require('./forecast-app');
+const { openIPhone, phoneStore: phone } = require('./forecast-app');
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const plan = { act: 'nav', view: 'plan' };
 const retry = { act: 'retry-mirror' };
 
-// Match AmpleStore's v2 ordering rule. Even force cannot replace different
-// bytes at the same timestamp, or a newer private copy.
-function phone(json = null) {
-  return {
-    json, writes: [], unavailable: false,
-    async loadState() { return this.json === null ? {} : { json: this.json }; },
-    async saveState({ json, force }) {
-      this.writes.push({ json, force });
-      if (this.unavailable) throw Error('Phone copy unavailable');
-      if (this.json !== null && json !== this.json &&
-          JSON.parse(json).savedAt <= JSON.parse(this.json).savedAt) return { written: false };
-      this.json = json;
-      return { written: true };
-    }
-  };
-}
-
 async function launch(store, raw = null, minute = 0) {
-  const Capacitor = {
-    isNativePlatform: () => true, getPlatform: () => 'ios',
-    isPluginAvailable: name => name === 'NestBackup', Plugins: { NestBackup: store }
-  };
-  const app = openApp({}, new Date(2026, 11, 15, 12, minute), undefined, {
-    raw, window: { Capacitor, ampleRequiresPhoneCopy: true }
-  });
+  const app = openIPhone(store, { raw, date: new Date(2026, 11, 15, 12, minute) });
   await settle();
   return app;
 }

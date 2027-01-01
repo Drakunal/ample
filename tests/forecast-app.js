@@ -147,6 +147,13 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
   }
   app.runInNewContext({
     Date: Clock, document, window, history: window.history, location: window.location, URL, TextEncoder, TextDecoder,
+    FileReader: class {
+      async readAsText(file) {
+        try { this.result = await file.text(); }
+        catch { this.onerror(); return; }
+        this.onload();
+      }
+    },
     JSON: {
       parse: JSON.parse,
       stringify(value) {
@@ -165,6 +172,12 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
         if (storage.blocked) throw new Error('Storage unavailable');
         storage.writes++;
         backup = value;
+      },
+      removeItem(key) {
+        if (key !== 'nest.v1') { storage.copies.delete(key); return; }
+        if (storage.blocked) throw new Error('Storage unavailable');
+        if (backup !== null) storage.writes++;
+        backup = null;
       }
     },
     matchMedia: s => ({ matches: s !== '(min-width: 960px)' || startup.wide !== false }),
@@ -217,4 +230,40 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
   };
 }
 
-module.exports = { openApp };
+// Keep the private copy independent of WebView storage across simulated launches.
+function phoneStore(json = null, platform = 'ios') {
+  return {
+    json, writes: [], unavailable: false,
+    async loadState() { return this.json === null ? {} : { json: this.json }; },
+    async saveState(call) {
+      this.writes.push({ ...call });
+      if (this.unavailable) throw Error('Phone copy unavailable');
+      // Model AmpleStore's replay, restore precondition and revision checks.
+      if (platform === 'ios') {
+        if (call.json === this.json) return { written: call.expectedJSON !== null };
+        if ('expectedJSON' in call && call.expectedJSON !== this.json) return { written: false };
+        if (this.json !== null) {
+          const previous = JSON.parse(this.json), next = JSON.parse(call.json);
+          const from = previous.savedAt ?? 0, to = next.savedAt ?? 0;
+          if (next.version < previous.version || to < from ||
+              (to === from && next.version === previous.version)) return { written: false };
+        }
+      }
+      this.json = call.json;
+      return { written: true };
+    }
+  };
+}
+
+function openIPhone(store, startup = {}, plugins = {}) {
+  const Plugins = { NestBackup: store, ...plugins };
+  const Capacitor = {
+    isNativePlatform: () => true, getPlatform: () => 'ios',
+    isPluginAvailable: name => !!Plugins[name], Plugins
+  };
+  return openApp({}, startup.date, undefined, {
+    raw: null, ...startup, window: { Capacitor, ampleRequiresPhoneCopy: true, ...startup.window }
+  });
+}
+
+module.exports = { openApp, openIPhone, phoneStore };

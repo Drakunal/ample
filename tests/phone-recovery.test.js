@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { openApp } = require('./forecast-app');
+const { openApp, openIPhone, phoneStore } = require('./forecast-app');
 
 const food = { id: 'food', name: 'Food', planned: 200 };
 const rent = { id: 'rent', name: 'Rent', planned: 900, fixed: true };
@@ -211,4 +211,124 @@ test('an older phone copy cannot replace newer local purchases', async () => {
   assert.deepEqual(app.saved().entries, [purchase]);
   assert.equal(app.saved().savedAt, newer.savedAt);
   assert.deepEqual(phone.writes.at(-1), app.saved());
+});
+
+async function reopenIPhone(app, store) {
+  const raw = app.storage.raw();
+  const reopened = openIPhone(store, { raw });
+  await settle();
+  assert.equal(reopened.storage.raw(), raw);
+  assert.equal(store.json, raw);
+  return reopened;
+}
+
+test('iPhone first spend survives a rejected local write, retry, relaunch, edit and Undo', async () => {
+  const store = phoneStore();
+  const app = openIPhone(store);
+  await settle();
+  dinner(app);
+  app.storage.blocked = true;
+  app.submit();
+  app.pause();
+  await settle();
+  assert.equal(app.storage.raw(), null);
+  assert.equal(store.writes.length, 0);
+  assert.equal(app.get('#fSave').textContent, 'Try again');
+  assert.equal(app.get('#fNote').value, 'Dinner');
+
+  app.storage.blocked = false;
+  app.resume(new Date(2026, 11, 15, 13));
+  app.submit();
+  app.submit();
+  await settle();
+  assert.equal(app.storage.writes, 1);
+  assert.equal(store.json, app.storage.raw());
+  const saved = app.saved();
+  assert.deepEqual(saved.entries.map(e => [e.itemId, e.amount, e.note, e.date]),
+    [['other', 480, 'Dinner', '2026-12-15']]);
+  const next = await reopenIPhone(app, store);
+  assert.match(next.main.innerHTML, /Spent ₹480,.*short by ₹480/);
+  next.tap({ act: 'edit', id: saved.entries[0].id });
+  next.get('#fNote').value = 'Edited';
+  next.submit();
+  const edited = next.saved();
+  assert.equal(edited.entries[0].note, 'Edited');
+  assert.ok(edited.savedAt > saved.savedAt);
+  next.tap({ act: 'undo' });
+  await settle();
+  assert.ok(next.saved().savedAt > edited.savedAt);
+  assert.equal(store.json, next.storage.raw());
+  const final = await reopenIPhone(next, store);
+  assert.deepEqual(final.saved().entries, saved.entries);
+});
+
+// Inject a pending bridge failure across a visibility change. A real lock and
+// protected-data transition still need separate observation on hardware.
+for (const retry of ['Retry phone copy', 'cold launch']) {
+  test('iPhone interrupted mirror repairs only the committed spend via ' + retry, async () => {
+    const store = phoneStore(JSON.stringify(local));
+    const app = openIPhone(store, { raw: store.json });
+    await settle();
+    const before = store.json;
+    const pending = Promise.withResolvers();
+    const save = store.saveState;
+    const attempts = [];
+    store.saveState = ({ json }) => { attempts.push(json); return pending.promise; };
+    dinner(app);
+    app.submit();
+    const committed = app.storage.raw();
+    assert.deepEqual(attempts, [committed]);
+    app.pause();
+    pending.reject(new Error('Copy unavailable'));
+    await settle();
+    assert.equal(store.json, before);
+    assert.ok(attempts.every(json => json === committed));
+    assert.deepEqual(app.saved().entries.map(e => e.amount), [480]);
+    assert.ok(app.saved().savedAt > local.savedAt);
+
+    store.saveState = save;
+    if (retry === 'Retry phone copy') {
+      app.resume(new Date(2026, 11, 15, 13));
+      app.tap({ act: 'nav', view: 'plan' });
+      assert.match(app.get('#mirrorStatus').innerHTML, /Retry phone copy/);
+      app.tap({ act: 'retry-mirror' });
+      await settle();
+      assert.equal(app.get('#mirrorStatus').hidden, true);
+      assert.equal(store.writes.at(-1).force, false);
+      assert.equal(store.json, committed);
+    }
+    assert.equal(app.storage.writes, 1);
+    assert.equal(app.storage.raw(), committed);
+    await reopenIPhone(app, store);
+  });
+}
+
+test('Retry phone check recovers a newer iPhone plan without replaying a stale draft', async () => {
+  const original = JSON.stringify(newer);
+  const store = phoneStore(original);
+  const read = Promise.withResolvers();
+  store.loadState = async () => { throw new Error('Cannot read phone copy'); };
+  const app = openIPhone(store, { raw: JSON.stringify(local) });
+  await settle();
+  assert.match(app.get('#recoveryStatus').innerHTML, /Retry phone check/);
+  store.loadState = () => read.promise;
+  app.tap({ act: 'retry-recovery' });
+  dinner(app);
+  app.submit();
+  app.pause();
+  assert.equal(app.storage.writes, 0);
+  assert.equal(store.writes.length, 0);
+  read.resolve(copy(newer));
+  await settle();
+  app.resume(new Date(2026, 11, 15, 13));
+  assert.equal(app.get('#recoveryStatus').hidden, true);
+  assert.deepEqual(app.saved().entries, [purchase]);
+  assert.equal(app.saved().savedAt, newer.savedAt);
+  assert.equal(app.get('#fNote').value, 'Dinner');
+  app.submit();
+  await settle();
+  assert.equal(app.get('#fSave').disabled, true);
+  assert.equal(app.storage.writes, 1);
+  assert.ok(store.writes.every(w => w.json === original));
+  assert.equal(store.json, original);
 });
