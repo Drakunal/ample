@@ -1,6 +1,6 @@
 # Preparing Ample for iPhone testing
 
-The [iPhone checks](../.github/workflows/ios.yml) build the shared app and test storage without an Apple account. A passing run establishes that the source builds and the expected resources reach the app. A physical iPhone still needs a separately signed build.
+The [iOS CI job](../.github/workflows/ci.yml) builds the shared app and tests storage without an Apple account. A passing run establishes that the source builds and the expected resources reach the app. A physical iPhone still needs a separately signed build.
 
 ## Run the checks locally
 
@@ -19,7 +19,7 @@ git diff --exit-code HEAD --
 
 The [native script](ci/check.sh) runs the Swift package on macOS and a disposable iPhone Simulator. It selects an installed iOS runtime, creates a new Simulator and removes that instance when the script exits. It syncs iOS, uses the checked-in Swift package resolution and builds unsigned Debug for Simulator and Release for a generic iPhone. Use the [development setup](README.md#run-locally) to launch the app interactively.
 
-The workflow runs on pull requests to main that touch the iPhone project, shared assets, dependencies, tests or the workflow itself. It also supports a manual run. It reads the repository without persisting checkout credentials. It has no publishing step and leaves the [Android release workflow](../.github/workflows/android.yml) independent.
+The [three platform checks](../docs/platform-checks.md) run on every pull request to main. The workflow also supports manual runs. It reads the repository without persisting checkout credentials. It has no publishing step and leaves the [Android release workflow](../.github/workflows/android.yml) independent.
 
 | If a check fails | What to inspect |
 | --- | --- |
