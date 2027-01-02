@@ -33,6 +33,12 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
 - An absent file resolves to `{}`. An unreadable file rejects the read and pauses changes until the app can check it. A failed mirror does not undo a successful local expense. Retry the phone copy from Plan.
 - Identical bytes are safe to replay. A stale save, a schema downgrade or a conflicting timestamp leaves the existing file intact. A v1-to-v2 migration may retain the same timestamp. Explicit Undo and reset can clear data with a newer save. The shared script owns migration, business rules and conflict messages.
 
+## Read the privacy policy
+
+Open **Plan → Privacy policy** on iPhone. The text is bundled with the app, works offline and explains local storage, recovery, backups and Start over. It is available with an empty plan and without the Files plugin.
+
+Choose **Close** at the top or **Back to Plan** at the end. With a keyboard, press Escape while focused inside the policy. Focus returns to the link. A pending backup review stays in place. The [release checklist](release-readiness.md#privacy-review) covers publisher review and the public policy URL.
+
 ## Move a plan through Files
 
 Use **Plan → Backup → Save to Files** to keep a copy of the last saved plan. The file contains plain JSON, including amounts and notes. Choose a private location. A Files provider may sync it, and deleting the app can remove the private recovery copy. The iPhone app does not schedule automatic exports.
@@ -59,7 +65,7 @@ The [shortcut tests](../tests/iphone-quick-action.test.js) exercise delivery thr
 
 On a compact iPhone, scroll the category and date area to reach the note when many categories are visible. **Done** dismisses the note keyboard and keeps the draft. Use the button below the keypad to save. After a failed save, **Cancel** offers **Keep editing** and **Discard**.
 
-`npm test` covers repeated Add requests, backup review, picker cancellation, failed saves and budget editing. The [WebKit checks](../tests/iphone-spend-layout.cjs) also tap the keypad, check focus, reject a write, retry and undo it. They use fictional data, a simulated iPhone bridge, four portrait sizes and both themes. To run them with a separate Playwright installation, use the following commands at the repository root.
+`npm test` covers repeated Add requests, backup review, picker cancellation, failed saves and budget editing. The [WebKit checks](../tests/iphone-spend-layout.cjs) also tap the keypad, check focus, reject a write, retry and undo it. They exercise the privacy link offline and check for requests, navigation or storage changes. They use fictional data, a simulated iPhone bridge, four portrait sizes and both themes. To run them with a separate Playwright installation, use the following commands at the repository root.
 
 ```sh
 tools_dir="$(mktemp -d)"

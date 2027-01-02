@@ -159,10 +159,45 @@ async function exercise(page, { populated, large }) {
   assert.deepEqual(await entries(), []);
 }
 
-async function checkPickerCancel(page) {
+async function checkPrivacy(page, { large }) {
   await page.waitForTimeout(400);
   await page.locator('button[data-view=plan]:visible').first().tap();
   await page.waitForTimeout(400);
+  const link = page.getByRole('link', { name: 'Privacy policy' });
+  const policy = page.getByRole('article', { name: 'Privacy policy' });
+  const active = () => page.evaluate(() => document.activeElement.id);
+  const snapshot = () => page.evaluate(() => [location.href, history.length, { ...localStorage }]);
+  const before = await snapshot();
+  const requests = [];
+  const record = request => requests.push(request.url());
+  page.on('request', record);
+  await page.context().setOffline(true);
+  assert.equal(await link.getAttribute('aria-expanded'), 'false');
+  assert.ok((await link.boundingBox()).height >= 44);
+  await link.tap();
+  assert.equal(await link.getAttribute('aria-expanded'), 'true');
+  assert.equal(await active(), 'privacyTitle');
+  assert.match(await policy.innerText(), /plain text/);
+  if (large) await page.evaluate(() => { document.documentElement.style.fontSize = '150%'; });
+  assert.ok(await policy.evaluate(el => el.scrollWidth <= el.clientWidth));
+  const back = policy.getByRole('button', { name: 'Back to Plan' });
+  await back.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await back.tap();
+  assert.equal(await active(), 'privacyLink');
+  assert.equal(await link.getAttribute('aria-expanded'), 'false');
+  assert.equal(await policy.isVisible(), false);
+  await page.keyboard.press('Enter');
+  assert.equal(await active(), 'privacyTitle');
+  await page.keyboard.press('Escape');
+  assert.equal(await active(), 'privacyLink');
+  assert.equal(await policy.isVisible(), false);
+  assert.deepEqual(await snapshot(), before);
+  assert.deepEqual(requests, []);
+  page.off('request', record);
+  await page.context().setOffline(false);
+}
+
+async function checkPickerCancel(page) {
   // The mock bridge has no AmpleFiles. Hold its fallback picker open.
   const file = page.locator('#restoreFile');
   await file.evaluate(el => el.addEventListener('click', event => event.preventDefault()));
@@ -194,6 +229,7 @@ async function checkPickerCancel(page) {
       const page = await openPhone(browser, mode);
       try {
         await exercise(page, mode);
+        await checkPrivacy(page, mode);
         if (width === 375) await checkPickerCancel(page);
       } finally {
         await page.close();
