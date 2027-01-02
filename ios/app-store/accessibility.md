@@ -1,40 +1,43 @@
 # iPhone accessibility checks
 
-**Release assessment — further testing required.** Both automated audits reported findings. No [App Store accessibility label](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/overview-of-accessibility-nutrition-labels) is proposed on the strength of these results.
+**Phase 1E.5.1** · The iPhone SE Simulator returned zero findings in 32 screen audits. [Physical testing remains open](https://github.com/Drakunal/ample/issues/34). No [App Store accessibility label](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/overview-of-accessibility-nutrition-labels) has been selected.
 
-## Test conditions
+## What changed
 
-The unsigned Debug app from `4c2bdd4` ran in portrait on two fresh iPhone SE (3rd generation) Simulators with Xcode 27.3 and iOS 27.3. Both used the fictional `ample` plan from [the test fixtures](../../tests/iphone-fixtures.js). One used light appearance with Large system text, the other dark appearance with XXXL text. A separate navigation check used dark appearance, Large text and Reduce Motion.
+- Ample measures WebKit’s system body font at launch and when Dynamic Type changes. Body text scales from the default up to 200%. Headings, tab labels, keypad digits and long amounts have separate space limits. The smallest settings retain the default size. AX3 and AX5 reach the same ceiling. Review [Apple’s Larger Text criteria](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/larger-text-evaluation-criteria) across all common tasks before claiming support.
+- The iPhone tours now have a description, heading focus, scrollable text and reachable actions. Background content stays out of the reading order. Collapsed month and goal details no longer expose their contents. Activity filters keep their full labels and scroll horizontally.
+- Larger touch targets include Skip, the tour links, month-specific costs, Insights tabs and Plan controls. Add spend has a dedicated row above the tabs. Short landscape windows show the categories beside the keypad until the note keyboard opens.
 
-XCUITest ran `performAccessibilityAudit(for: .all)` on the initial visible content of each screen. Every issue was retained. Both runs completed the journey with zero unexpected test failures. Each audit **failed with the same 54 findings**. Repeated observations across screens and appearances can refer to the same underlying problem.
+## Before and after
 
-| Screen | Small regions | Potentially inaccessible text |
-| --- | ---: | ---: |
-| Home | 11 | 0 |
-| Activity | 1 | 0 |
-| Insights | 4 | 0 |
-| Goals introduction | 1 | 1 |
-| Goals | 26 | 0 |
-| Plan | 6 | 0 |
-| Privacy policy | 2 | 0 |
-| Add spend | 2 | 0 |
-| **Per run** | **53** | **1** |
+At `4c2bdd4`, Large and XXXL each produced 53 small regions and one possible text accessibility failure on the Goals tour. The Home month and privacy introduction had identical bounds in both runs. Twenty-four of the 26 Goals observations came from collapsed savings details.
 
-## What needs attention
+The updated unsigned Debug app ran on disposable iPhone SE (3rd generation) Simulators with Xcode 27.3 and iOS 27.3. Each run started with the fictional [Ample fixture](../../tests/iphone-fixtures.js) and an unseen Goals tour. XCTest ran `performAccessibilityAudit(for: .all)` on Home, Activity, Insights, the Goals tour, Goals, Plan, Privacy policy and Add spend. The runner waited for Home or the first tour before auditing and retained every finding.
 
-1. **Larger Text.** The privacy introduction measured 296 × 95 points at Large and XXXL, including a repeat in dark mode at Large. The Home month heading stayed at 114 × 35 points. These measurements do not demonstrate text scaling. Check the WebView typography, then compare line wrapping, scrolling and action visibility at the largest accessibility sizes. Verify the same content with the same theme before declaring support.
-2. **First Goals visit.** The tour triggered a possible text accessibility failure without an element identifier. The title, body, Skip and Next appeared in the accessibility tree. On a fresh install, check spoken reading order, whether background controls are reachable during the tour and where focus lands on dismissal.
-3. **Hit regions.** The 53 small regions comprised 52 static text nodes and one image. Some were children of controls, including Privacy policy and Other day. Check the enclosing controls and edge taps before resizing them. The 89 × 18 point link text alone does not describe its tappable area. The previous phase's edge-tap check passed on the SE. Prioritise the 26 observations on Goals.
-4. **Additional display check.** On the iPhone Duo outer display, the status area obscured part of the top-right content, including the Home month control. This recurred without status overrides. Both temporary Duo instances reported a system data migration error during boot. Treat this as a provisional layout finding, repeat on a healthy runtime and check both displays before preparing Duo assets.
+| Appearance and system text | Screens | Findings | Home “Spent” | Privacy introduction |
+| --- | ---: | ---: | ---: | ---: |
+| Light · Large | 8 | 0 | 46 × 21 | 296 × 95 |
+| Dark · XXXL | 8 | 0 | 62 × 29 | 281 × 195 |
+| Light · AX3 | 8 | 0 | 92 × 42 | 298 × 437 |
+| Dark · AX5 | 8 | 0 | 92 × 42 | 298 × 437 |
 
-## What worked
+These are accessibility frames in points. The policy opened from taps 21 points above and below the link’s center. Closing it returned focus to the link. The income type menu opened 20 points above its center. At AX3 and AX5, both tours, the month disclosure and decimal entry, correction and cancellation worked. The native and WebKit plans matched their starting contents after relaunch.
 
-- Navigate Home → Activity → Insights → Goals → Plan. Dismiss the Goals tour on first visit. Open Privacy policy, confirm heading focus, then close it and confirm focus returns to the link.
-- Open Add spend. Cancel, Decimal point and Delete digit were present and tappable. Cancelling returned to Home. Both local ledgers were unchanged after relaunch.
-- With Reduce Motion enabled and verified by the test runner, the same navigation, privacy and spend cancellation path completed. This check did not measure individual animations.
+## iPhone Duo
+
+The outer portrait viewport measured 466 × 678 points. WebKit reserved 84 on the right, placing the usable edge at 382. Next month previously occupied x = 402–446 even though XCTest considered it tappable. It now occupies x = 318–362. The layout follows [Apple’s guidance on asymmetric safe areas](https://developer.apple.com/videos/play/tech-talks/111461/) using all four current insets. The dimensions below are observations on this runtime.
+
+| Simulator viewport | Width × height | Reserved edges in points |
+| --- | --- | --- |
+| Outer portrait | 466 × 678 | Right 84, bottom 34 |
+| Inner wide | 951 × 669 | Right 84, bottom 34 |
+| Inner tall | 669 × 951 | Top 82, bottom 34 |
+| Outer landscape tested | 678 × 466 | Left 84, bottom 34 |
+
+At Large and AX5, check both sides of a fold and rotation while entering a draft. The runs covered month navigation, Goals, the category picker, the note keyboard, save, Undo and relaunch. The 104 original fictional entries matched after Undo. Selecting Transport filtered nine current-month expenses to two totalling ₹780. Simulator boot reported a MobileSafari migration failure. Repeat the display checks on a clean runtime before relying on Duo captures for submission.
 
 ## Repeat before release
 
-Use a disposable Simulator with fictional data and the [unsigned setup](../README.md#run-locally). For each appearance, start with an unseen Goals tour, visit each row above and check the screen in Accessibility Inspector or use XCTest’s all-types audit. Record findings before moving to the next screen. Repeat at the largest supported text sizes, including landscape, scrolled content and the keyboard.
+Run the [WebKit checks and native procedure](../README.md#check-expense-entry). Change text size while the app stays open. Check the initial viewport, scrolled content, largest settings, keyboard, landscape and reduced motion. Compare actual taps and focus with accessibility bounds.
 
-On a physical iPhone, follow [the interaction procedure](../device-validation.md#d6--interaction-and-accessibility) under [issue #34](https://github.com/Drakunal/ample/issues/34). Test actual VoiceOver speech and gestures for entry, correction, saving, retry, Undo, chart summaries, goal editing and backup review. Check real contrast, motion and keyboard behaviour across these tasks. The Simulator results alone do not establish coverage.
+On a physical iPhone, follow [the interaction procedure](../device-validation.md#d6--interaction-and-accessibility) under [issue #34](https://github.com/Drakunal/ample/issues/34). Verify VoiceOver speech, gestures, reading order, chart summaries, recovery, retry, Undo, goal editing and backup review. A signed install is still needed for file protection and a real lock during a save.

@@ -1,6 +1,6 @@
 # Ample for iPhone · App Store draft
 
-Prepared for review from `4c2bdd4` with version 1.0 (1). These files sit outside the app bundle. No App Store Connect record, upload or release is part of this package.
+Prepared for review with version 1.0 (1). The screenshots reflect the Phase 1E.5.1 accessibility changes. These files sit outside the app bundle. No App Store Connect record, upload or release is part of this package.
 
 ## Listing
 
@@ -35,7 +35,7 @@ The current target is iPhone only. The [screenshot specifications](https://devel
 ## Before submission
 
 1. Run `python3 ios/app-store/verify.py` from the repository root. Review the layout at full size against the intended build. Repeat the captures if the UI or bundled text changes. Use only fictional data.
-2. Resolve the [accessibility findings](accessibility.md). Test common tasks with assistive technologies before declaring support. Keep the [physical iPhone work](https://github.com/Drakunal/ample/issues/34) open until the results have been reviewed.
+2. Review the [accessibility results and remaining checks](accessibility.md). Test common tasks with assistive technologies before declaring support. Keep the [physical iPhone work](https://github.com/Drakunal/ample/issues/34) open until the results have been reviewed.
 3. Confirm the publishing entity, name availability, rights holder and year, SKU, permanent bundle ID, version, pricing and storefronts. The existing development ID and the Android fork’s identity do not establish iOS ownership.
 4. Obtain the publisher's support page with real contact details, public privacy policy URL, effective date and private App Review contact. Reconcile the offline text with support retention, the final archive and observed data flows using the [release checklist](../release-readiness.md#privacy-review). No public address or legal details have been assumed.
 5. Review age rating, content rights, export compliance, privacy answers and accessibility labels with the publisher. Confirm signing and distribution separately. Select manual release if the publisher wants a final review after approval.
