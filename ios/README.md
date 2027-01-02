@@ -67,7 +67,9 @@ The [shortcut tests](../tests/iphone-quick-action.test.js) exercise delivery thr
 
 On a compact iPhone, scroll the category and date area to reach the note when many categories are visible. **Done** dismisses the note keyboard and keeps the draft. Use the button below the keypad to save. After a failed save, **Cancel** offers **Keep editing** and **Discard**.
 
-`npm test` covers repeated Add requests, backup review, picker cancellation, failed saves and budget editing. The [WebKit checks](../tests/iphone-spend-layout.cjs) also tap the keypad, check focus, reject a write, retry and undo it. They exercise the privacy link offline and check for requests, navigation or storage changes. They use fictional data, a simulated iPhone bridge, four portrait sizes and both themes. To run them with a separate Playwright installation, use the following commands at the repository root.
+`npm test` covers repeated Add requests, backup review, picker cancellation, failed saves and budget editing. The [WebKit checks](../tests/iphone-spend-layout.cjs) also tap the keypad, check focus, reject a write, retry and undo it. They exercise the privacy link offline and check for requests, navigation or storage changes.
+
+The same checks use a simulated iPhone bridge to resize text during a draft, switch the reserved side of the display, use the landscape keypad, scroll Activity filters and navigate the Goals tour by keyboard. The [Simulator report](app-store/accessibility.md) covers system text settings and actual display transitions. Run the WebKit checks from the repository root with a separate Playwright installation.
 
 ```sh
 tools_dir="$(mktemp -d)"

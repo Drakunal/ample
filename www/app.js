@@ -1180,7 +1180,7 @@
         <label class="field"><span>${k.loan ? 'Total price (₹)' : 'Target amount (₹)'}</span><input type="number" id="ngPrice" inputmode="numeric" min="1" value="${k.price}" data-words><span class="hint words">= ₹${lakhWords(k.price)}</span></label>
         <label class="field"><span>Reach it by</span><input type="month" id="ngBy" min="${thisMonth()}" value="${addMonths(thisMonth(), k.months)}"></label>
       </div>
-      <p class="muted rv" style="--i:3;font-size:13px;margin:12px 2px 0">${k.loan ? `Starts with a ${k.downPct}% down payment, a loan and ${k.feesPct}% for ${k.feesLabel.toLowerCase()}. All of it can be changed.` : 'Starts without a loan. You can add one, extra costs and a monthly amount later.'}</p>
+      <p class="muted rv" style="--i:3;font-size:0.8125rem;margin:12px 2px 0">${k.loan ? `Starts with a ${k.downPct}% down payment, a loan and ${k.feesPct}% for ${k.feesLabel.toLowerCase()}. All of it can be changed.` : 'Starts without a loan. You can add one, extra costs and a monthly amount later.'}</p>
       <button class="primary rv" style="--i:4;width:100%;margin-top:20px" data-act="create-goal">Create goal</button>`;
   }
 
@@ -1222,7 +1222,7 @@
       <header class="top rv"><div><button class="link back-link" data-act="goals-home">‹ All goals</button><h1 id="goalName">${esc(g.name)}</h1><p id="goalKind" ${g.name.trim().toLowerCase() === kindLabel(g.kind).toLowerCase() ? 'hidden' : ''}>${esc(kindLabel(g.kind))}</p></div></header>
       <div id="goalTop">${goalTop(g, forecast)}</div>
       ${disclose('t-' + g.id, 'Customise this goal', form, 3)}
-      ${disclose('d-' + g.id, `Deposits <span class="muted" id="depTotal" style="font-weight:500;font-size:14px">${inr(sum(g.moves, m => m.amount))}</span>`, depHtml, 4)}
+      ${disclose('d-' + g.id, `Deposits <span class="muted" id="depTotal" style="font-weight:500;font-size:0.875rem">${inr(sum(g.moves, m => m.amount))}</span>`, depHtml, 4)}
       <div class="rv" style="--i:5;margin-top:32px"><button class="secondary danger" style="width:100%" data-act="del-goal" data-gid="${g.id}">Delete this goal</button></div>`;
   }
 
@@ -1240,7 +1240,7 @@
         <div><span class="k"><i class="sw-plan"></i>Variable ${pct(w, inc)}%</span><span class="v">${inr(w)}</span></div>
         <div><span class="k"><i class="sw-save"></i>Save ${pct(s, inc)}%</span><span class="v ${s < 0 ? 'over-t' : ''}">${inr(s)}</span></div>
       </div>
-      ${iv > 0 ? `<p class="muted" style="font-size:13px;margin-top:10px">${inr(iv)} a month of that goes into your investments${s - iv < 0 ? `, which is ${inr(iv - s)} more than the plan leaves` : `, leaving ${inr(s - iv)}`}.</p>` : ''}`;
+      ${iv > 0 ? `<p class="muted" style="font-size:0.8125rem;margin-top:10px">${inr(iv)} a month of that goes into your investments${s - iv < 0 ? `, which is ${inr(iv - s)} more than the plan leaves` : `, leaving ${inr(s - iv)}`}.</p>` : ''}`;
   }
 
   function investSection() {
@@ -1315,15 +1315,15 @@
       ${group('fixed', 'Fixed costs', 2, 'Rent, bills, EMIs, subscriptions. Set the amount once and tap Pay on Home each month.')}
       ${group('variable', 'Variable costs', 3, 'Groceries, food, shopping. Log these as you spend.')}
       ${investSection()}
-      <p class="muted rv" style="--i:3;font-size:13px;margin:12px 2px 0">Changing an amount, adding or removing a line applies from ${mName(thisMonth())} on. Earlier months keep what they had.</p>
+      <p class="muted rv" style="--i:3;font-size:0.8125rem;margin:12px 2px 0">Changing an amount, adding or removing a line applies from ${mName(thisMonth())} on. Earlier months keep what they had.</p>
       <section class="section rv" style="--i:4">
         <div class="sec-head"><h2>Backup</h2></div>
         <div class="pane">
           ${requiresIPhoneCopy ? iPhoneBackupPanel() : `
           ${datedBackups
-            ? `<p class="muted" style="font-size:14px;margin-bottom:6px">Ample backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Ample</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
-               <p class="muted" id="backupStatus" style="font-size:14px;margin-bottom:14px">Checking the last backup...</p>`
-            : `<p class="muted" style="font-size:14px;margin-bottom:14px">Your data stays ${native ? 'on this device' : 'in this browser'}. Copy a backup to keep separately, or restore from a file.</p>`}
+            ? `<p class="muted" style="font-size:0.875rem;margin-bottom:6px">Ample backs up by itself about twice a day, around 3 pm and 3 am, into <b>Documents/Ample</b> on this phone, and again whenever you open it after a missed one. Recent backups and one per month are kept, and they stay even if you uninstall the app.</p>
+               <p class="muted" id="backupStatus" style="font-size:0.875rem;margin-bottom:14px">Checking the last backup...</p>`
+            : `<p class="muted" style="font-size:0.875rem;margin-bottom:14px">Your data stays ${native ? 'on this device' : 'in this browser'}. Copy a backup to keep separately, or restore from a file.</p>`}
           ${NB ? '<div id="mirrorStatus" role="status" hidden></div>' : ''}
           ${unreadableRaw() ? `<div class="restore-confirm" role="alert"><p><b>Some saved data could not be read.</b> A copy was kept. You can try to load it; anything unusable in it is skipped.</p><div class="backup-actions"><button class="secondary" data-act="restore-unreadable">Try to load it</button></div></div>` : ''}
           ${pendingRestore ? `<div class="restore-confirm" role="alert">
@@ -1335,9 +1335,9 @@
             <button class="secondary" data-act="restore-file" aria-describedby="restoreHint">Restore from a file</button>
             <button class="secondary" data-act="copy-backup">Copy backup</button>
           </div>
-          <p class="muted" id="restoreHint" style="font-size:12.5px;margin-top:8px">${datedBackups ? 'In the file picker, open the menu and go to Documents, then Ample. Backups from before the rename are in Documents, then Nest.' : 'Choose an Ample backup file to review before restoring.'}</p>
+          <p class="muted" id="restoreHint" style="font-size:0.78125rem;margin-top:8px">${datedBackups ? 'In the file picker, open the menu and go to Documents, then Ample. Backups from before the rename are in Documents, then Nest.' : 'Choose an Ample backup file to review before restoring.'}</p>
           `}
-          <details class="paste-restore"><summary class="muted" style="font-size:13px;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
+          <details class="paste-restore"><summary class="muted" style="font-size:0.8125rem;margin-top:10px;cursor:pointer">Restore from pasted text</summary>
             <textarea id="backupText" placeholder="Paste a backup here, then tap Restore" aria-label="Backup text" style="margin-top:10px"></textarea>
             <button class="secondary" data-act="restore" style="margin-top:8px">Restore</button>
           </details>
@@ -1345,7 +1345,7 @@
       </section>
       <section class="section danger-zone rv" style="--i:5">
         <div class="sec-head"><h2>Start over</h2></div>
-        <div class="pane"><p class="muted" style="font-size:14px;margin-bottom:12px">Clears your plan and old local copies kept for migration or recovery. Undo restores only the plan. ${datedBackups ? 'Ample tries to save one last backup first. ' : ''}Saved backup files are kept.</p>
+        <div class="pane"><p class="muted" style="font-size:0.875rem;margin-bottom:12px">Clears your plan and old local copies kept for migration or recovery. Undo restores only the plan. ${datedBackups ? 'Ample tries to save one last backup first. ' : ''}Saved backup files are kept.</p>
           <button class="secondary danger" data-act="reset">Start over</button></div>
       </section>`;
   }
@@ -2260,6 +2260,7 @@
     .map(k => `<button type="button" data-act="key" data-k="${k}" ${k === 'back' ? 'class="back" aria-label="Delete digit"' : ''}>${k === 'back' ? '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7 6-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' : k}</button>`).join('');
 
   if (requiresIPhoneCopy) {
+    document.body.classList.add('ios');
     sheet.classList.add('iphone');
     $('#fNote').setAttribute('enterkeyhint', 'done');
     // Focusing the note hides the categories, resetting the scroll offset.
@@ -3653,6 +3654,22 @@
   }
 
   let wide = matchMedia('(min-width: 960px)').matches;
+  // WebKit updates its system text styles when Dynamic Type changes. Measure
+  // one em independently of our root size so custom fonts can follow along.
+  if (requiresIPhoneCopy && window.ResizeObserver) {
+    const measure = document.createElement('span');
+    measure.className = 'system-body';
+    document.body.appendChild(measure);
+    const applySize = () => {
+      // iOS Body is 17pt at Large. Preserve the default design and allow 2x.
+      const scale = Math.min(2, Math.max(1, measure.getBoundingClientRect().width / 17));
+      document.documentElement.style.fontSize = 16 * scale + 'px';
+      document.body.classList.toggle('larger-type', scale > 1);
+      if (spendSession) layoutChips();
+    };
+    applySize();
+    new ResizeObserver(applySize).observe(measure);
+  }
   // The sticky footer grows when a name wraps or a save fails. Keep keyboard
   // focus clear of the actual footer, including at increased text sizes.
   if (!requiresIPhoneCopy && window.ResizeObserver) {
@@ -3956,7 +3973,8 @@
     if (!el) {
       el = document.createElement('div');
       el.id = 'tour'; el.className = 'tour'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'tourTitle');
-      el.innerHTML = '<div class="tour-spot" aria-hidden="true"></div><div class="tour-card"><p class="tour-step"></p><h2 id="tourTitle"></h2><p class="tour-text"></p><div class="tour-actions"><button class="link tour-skip" data-act="tour-skip">Skip</button><span class="tour-dots" aria-hidden="true"></span><button class="primary" data-act="tour-next">Next</button></div></div>';
+      el.setAttribute('aria-describedby', 'tourStep tourText');
+      el.innerHTML = '<div class="tour-spot" aria-hidden="true"></div><div class="tour-card"><p id="tourStep" class="tour-step"></p><h2 id="tourTitle" tabindex="-1"></h2><p id="tourText" class="tour-text"></p><div class="tour-actions"><button class="link tour-skip" data-act="tour-skip">Skip</button><span class="tour-dots" aria-hidden="true"></span><button class="primary" data-act="tour-next">Next</button></div></div>';
       document.body.appendChild(el);
     }
     document.body.classList.add('touring');
@@ -3971,7 +3989,9 @@
     el.querySelector('.tour-dots').innerHTML = T.steps.map((_, k) => `<i class="${k === tourAt ? 'on' : ''}"></i>`).join('');
     el.querySelector('[data-act="tour-next"]').textContent = tourAt === T.steps.length - 1 ? T.finish : 'Next';
     el.querySelector('.tour-skip').hidden = tourAt === T.steps.length - 1;
-    const t = step.target && visibleEl(step.target);
+    // Spotlighting an inert card exposes text that cannot be explored with
+    // VoiceOver. Use a self-contained, scrollable dialog on iPhone instead.
+    const t = !requiresIPhoneCopy && step.target && visibleEl(step.target);
     card.style.top = card.style.bottom = '';
     card.classList.remove('center');
     el.classList.toggle('no-target', !t);
@@ -3984,7 +4004,8 @@
     }
     card.classList.remove('in'); void card.offsetWidth; card.classList.add('in');
     clearTimeout(tourFocus);
-    tourFocus = setTimeout(() => el.querySelector('[data-act="tour-next"]')?.focus({ preventScroll: true }), 60);
+    card.scrollTop = 0;
+    tourFocus = setTimeout(() => el.querySelector(requiresIPhoneCopy ? '#tourTitle' : '[data-act="tour-next"]')?.focus({ preventScroll: true }), 60);
   }
   function removeTour() {
     clearTimeout(tourFocus);
@@ -4002,14 +4023,26 @@
     try { localStorage.setItem(curTour().key, '1'); } catch (e) { /* ignore */ }
     removeTour();
     if (finished && tourName === 'app') go('plan');
+    if (requiresIPhoneCopy) (tourName === 'goals' ? $('[data-act="tour-goals"]') : $('#main'))?.focus({ preventScroll: true });
   }
   const tourSeen = name => { try { return localStorage.getItem(TOURS[name].key) === '1'; } catch (e) { return true; } };
   actions['tour-start'] = () => startTour('app');
   actions['tour-goals'] = () => startTour('goals');
   actions['tour-skip'] = () => endTour(false);
   actions['tour-next'] = () => { haptic(); if (tourAt >= curTour().steps.length - 1) endTour(true); else { tourAt++; showStep(); } };
-  window.addEventListener('resize', () => { if (tourAt >= 0) showStep(); });
-  document.addEventListener('keydown', e => { if (tourAt >= 0 && e.key === 'Escape') { e.stopPropagation(); endTour(false); } }, true);
+  window.addEventListener('resize', () => { if (tourAt >= 0 && !requiresIPhoneCopy) showStep(); });
+  document.addEventListener('keydown', e => {
+    if (tourAt < 0) return;
+    if (e.key === 'Escape') { e.stopPropagation(); endTour(false); }
+    if (requiresIPhoneCopy && e.key === 'Tab') {
+      e.preventDefault();
+      const skip = $('.tour-skip'), next = $('[data-act="tour-next"]');
+      const first = skip.hidden ? next : skip;
+      const current = document.activeElement;
+      if (e.shiftKey) (current === next ? first : next).focus();
+      else (current === skip ? next : first).focus();
+    }
+  }, true);
   // App tour: first run only, when nothing is saved yet.
   function maybeTour() {
     // A failed first read can look like an empty plan. Leave the retry button accessible.

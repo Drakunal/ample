@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { webkit } = require(process.env.PW || 'playwright');
 
-async function openPhone(browser, { width, height, colorScheme, populated, large }) {
+async function openPhone(browser, { width, height, colorScheme, populated, large, fixture }) {
   const page = await browser.newPage({
     viewport: { width, height }, colorScheme, isMobile: true, hasTouch: true,
     reducedMotion: 'reduce', timezoneId: 'Asia/Kolkata'
@@ -20,12 +20,14 @@ async function openPhone(browser, { width, height, colorScheme, populated, large
   });
   // The extra 1st-of-next-month chip makes the date row wrap sooner.
   await page.clock.install({ time: new Date('2026-12-30T12:00:00+05:30') });
-  await page.addInitScript(populated => {
+  await page.addInitScript(({ populated, fixture }) => {
     localStorage.setItem('nest.tourDone', '1');
     const items = populated ? Array.from({ length: 16 }, (_, i) => ({
       id: 'c' + i, name: ['Food', 'Taxi', 'Transport', 'Groceries'][i] || 'Very long category name ' + i, planned: 900
     })) : [];
-    let json = JSON.stringify({ version: 2, created: '2026-12', entries: [], goals: [], items, savedAt: 42 });
+    const plan = fixture ? JSON.parse(fixture) : { version: 2, created: '2026-12', entries: [], goals: [], items: [], savedAt: 42 };
+    plan.items.push(...items);
+    let json = JSON.stringify(plan);
     localStorage.setItem('nest.v1', json);
     window.ampleRequiresPhoneCopy = true;
     const NestBackup = {
@@ -36,7 +38,7 @@ async function openPhone(browser, { width, height, colorScheme, populated, large
       isNativePlatform: () => true, getPlatform: () => 'ios',
       isPluginAvailable: name => name === 'NestBackup', Plugins: { NestBackup }
     };
-  }, populated);
+  }, { populated, fixture });
   await page.goto('https://ample.test/#add');
   await page.waitForSelector('#sheet.open #keypad button');
   await page.evaluate(({ width, large }) => {
@@ -215,9 +217,124 @@ async function checkPickerCancel(page) {
   await checkLayout(page);
 }
 
+// Drive the same size observer as WKWebView. The real system font and
+// display transitions are checked separately on Simulator.
+async function checkAccessibility(browser) {
+  const plan = JSON.parse(require('./iphone-fixtures').ample);
+  for (let i = 0; i < 6; i++) {
+    plan.entries.push({ id: 'e' + i, itemId: 'c' + i, amount: 25, date: '2026-12-28' });
+  }
+  const page = await openPhone(browser, {
+    width: 466, height: 678, colorScheme: 'dark', populated: true, fixture: JSON.stringify(plan)
+  });
+  const field = selector => page.locator(selector);
+  const tap = selector => field(selector).tap();
+  const snapshot = () => page.evaluate(() => localStorage.getItem('nest.v1'));
+  const size = selector => field(selector).evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  const insets = async (left, right) => page.evaluate(({ left, right }) => {
+    const root = document.documentElement.style;
+    root.setProperty('--safe-area-inset-top', '0px');
+    root.setProperty('--safe-area-inset-left', left + 'px');
+    root.setProperty('--safe-area-inset-right', right + 'px');
+  }, { left, right });
+  async function textSize(points, expected) {
+    await field('.system-body').evaluate((el, value) => { el.style.fontSize = value + 'px'; }, points);
+    await page.waitForFunction(px => Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - px) < .01, expected);
+  }
+  async function within(selector, left, right) {
+    const boxes = await field(selector).evaluateAll(els => els.map(el => {
+      const { x, right, width, height } = el.getBoundingClientRect();
+      return { x, right, width, height, id: el.id || el.className };
+    }));
+    assert.ok(boxes.length, selector);
+    for (const b of boxes) {
+      assert.ok(b.width > 0 && b.height > 0 && b.x >= left && b.right <= right, JSON.stringify(b));
+    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  }
+  try {
+    const before = await snapshot();
+    await insets(0, 84);
+    await textSize(17, 16);
+    const base = await size('#fNote');
+    await tap('[data-k="4"]');
+    await textSize(23, 16 * 23 / 17);
+    assert.ok(await size('#fNote') > base);
+    await textSize(40, 32);
+    assert.equal(await size('#fNote'), base * 2);
+    await within('#sheetForm, #fMore, #fSave', 0, 382);
+    await checkLayout(page);
+    await page.setViewportSize({ width: 678, height: 466 });
+    await insets(84, 0);
+    await within('#sheetForm, #fMore, #fSave', 84, 678);
+    const fields = await field('#spendFields').boundingBox();
+    const pad = await field('#keypad').boundingBox();
+    assert.ok(fields.height >= 180 && fields.x + fields.width <= pad.x, 'room for categories beside keypad');
+    assert.equal(await field('#fAmount').textContent(), '4');
+    await checkLayout(page);
+    await page.setViewportSize({ width: 466, height: 678 });
+    await insets(0, 84);
+    await tap('[data-k=back]');
+    await tap('[data-act=sheet-close]');
+    await page.waitForTimeout(450);
+    await within('.stepper button, .tabbar button, .fab', 0, 382);
+    await textSize(17, 16);
+    assert.ok(await field('.callout strong').first().evaluate(el => {
+      const amount = document.createRange();
+      amount.selectNodeContents(el.firstChild);
+      return amount.getClientRects().length === 1;
+    }), 'the daily allowance stays on one line');
+    await textSize(53, 32);
+    await tap('.tabbar [data-view=activity]');
+    const search = await field('#actSearch').boundingBox();
+    const scope = await field('.scope-chip').boundingBox();
+    assert.ok(search.y + search.height <= scope.y);
+    const filters = field('.filters .chip');
+    assert.ok(await filters.count() > 4);
+    assert.ok(await filters.evaluateAll(chips => chips.every(el => el.scrollWidth <= el.clientWidth + 1)));
+    await page.clock.fastForward(400); // clear the post-navigation tap guard
+    await filters.last().tap();
+    assert.equal(await filters.last().getAttribute('aria-checked'), 'true');
+    await page.setViewportSize({ width: 375, height: 667 });
+    await insets(0, 0);
+    await tap('.tabbar [data-view=goals]');
+    await page.waitForSelector('#tourTitle:focus');
+    assert.equal(await field('#tour').getAttribute('aria-describedby'), 'tourStep tourText');
+    assert.equal(await field('.app').evaluate(el => el.inert), true);
+    await page.keyboard.press('Tab');
+    assert.ok(await field('.tour-skip:focus').count());
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await field('[data-act=tour-next]:focus').count());
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#tourTitle:focus');
+    assert.equal(await field('#tourStep').textContent(), '2 of 3');
+    await field('.tour-card').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await field('#tourText').evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('.tour-actions').getBoundingClientRect().top + 1));
+    await page.keyboard.press('Escape');
+    assert.ok(await field('[data-act=tour-goals]:focus').count());
+    const month = field('.mdetail').getByText('Take-home', { exact: false });
+    assert.equal(await month.first().isVisible(), false);
+    await field('.mrow').first().tap();
+    assert.equal(await month.first().isVisible(), true);
+    await field('.mrow').first().tap();
+    assert.equal(await month.first().isVisible(), false);
+    await tap('.tabbar [data-view=plan]');
+    await within('.item .opts button, .inv-fields select', 0, 375);
+    await page.clock.fastForward(400);
+    await tap('#privacyLink');
+    assert.equal(await size('#privacyPolicy p:first-of-type'), 32);
+    await textSize(17, 16);
+    assert.equal(await size('#privacyPolicy p:first-of-type'), 16);
+    assert.equal(await snapshot(), before);
+  } finally {
+    await page.close();
+  }
+}
+
 (async () => {
   const browser = await webkit.launch({ executablePath: process.env.WK });
   try {
+    await checkAccessibility(browser);
     for (const [width, height, colorScheme, populated, large] of [
       [320, 568, 'light', false, false],
       [375, 667, 'dark', true, false],
