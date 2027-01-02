@@ -34,7 +34,9 @@ The [three platform checks](../docs/platform-checks.md) run on every pull reques
 
 The app declaration records no tracking or collected data. Before distribution, compare the final archive's [privacy report](https://developer.apple.com/documentation/bundleresources/describing-data-use-in-privacy-manifests), dependency manifests and observed behavior with the owner's [App Privacy answers](https://developer.apple.com/app-store/app-privacy-details/). Review any new SDK, network request or diagnostic collection.
 
-Confirm an accessible in-app policy link and a public policy URL with the owner under [App Review Guideline 5.1.1](https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage). Cover the WebView ledger, private recovery file, clipboard and user-selected Files providers. Verify what Start over and Undo retain, including any legacy migration copy. An exported file can outlive the app.
+The iPhone link under **Plan → Privacy policy** opens the bundled `iPhonePrivacyPolicy()` text in [app.js](../www/app.js). Check it offline with an empty plan, a pending backup review and a large text setting. Verify focus, VoiceOver reading order and both ways to close it. Compare the wording with actual recovery, clipboard, Files, Start over and Undo behavior. An exported file can outlive the app.
+
+Before publishing, confirm the publisher, effective date, privacy contact and support data practices, including retention, deletion and any optional sharing. Review the offline text alongside the approved public policy. Provide a publicly accessible policy URL in App Store Connect and check the in-app link under [App Review Guideline 5.1.1](https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage). Keep both versions consistent. This development build includes no public URL.
 
 ## Device and distribution decisions
 

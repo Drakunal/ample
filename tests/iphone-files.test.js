@@ -56,6 +56,36 @@ test('Files requires a marked iPhone and registered, callable methods independen
   assert.match(a.main.innerHTML, /Restore from Files/);
 });
 
+test('Plan includes the bundled policy only on the marked iPhone, even without Files', async () => {
+  for (const options of [{ platform: 'android' }, { marker: false }]) {
+    const a = await launch(empty, options);
+    assert.doesNotMatch(a.main.innerHTML, /privacyLink|privacyPolicy/);
+  }
+  const a = await launch(null, { unregistered: true });
+  assert.match(a.main.innerHTML, /href="#privacyPolicy"/);
+  assert.match(a.main.innerHTML, /<article [^>]*id="privacyPolicy"[^>]* hidden>/);
+  await a.act('privacy');
+  assert.equal(a.get('#privacyPolicy').hidden, false);
+  assert.equal(a.storage.raw(), null);
+  assert.deepEqual(a.store.writes, []);
+});
+
+test('reading the policy preserves a Files review without copying or committing the plan', async () => {
+  const a = await launch();
+  await a.act('restore-file');
+  assert.match(a.main.innerHTML, /Review backup/);
+  await a.act('privacy');
+  assert.equal(a.get('#privacyPolicy').hidden, false);
+  await a.act('privacy');
+  assert.equal(a.get('#privacyPolicy').hidden, true);
+  assert.equal(a.storage.writes, 0);
+  assert.deepEqual(a.store.writes, []);
+  assert.deepEqual(a.files.exports, []);
+  assert.equal(a.files.imports, 1);
+  await a.act('restore-confirm');
+  assert.equal(a.saved().entries[0].amount, 175.5);
+});
+
 test('export captures committed bytes only, including during a pending private retry', async () => {
   const a = await launch();
   assert.match(a.main.innerHTML, /Save to Files/);

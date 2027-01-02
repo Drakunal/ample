@@ -81,11 +81,12 @@ function openApp(data, date = new Date(2026, 11, 15, 12), phoneBackup, startup =
   for (const id of ['budget', 'preview', 'budgetEditor', 'budgetAmount', 'budgetImpact', 'budgetError', 'budgetSave',
     'budgetGoals', 'budgetGoalStatus', 'budgetGoalDetails', 'budgetPrefix', 'recoveryStatus', 'ngName', 'ngPrice', 'ngBy',
     'sheet', 'sheetForm', 'sheetDiscard', 'fSave', 'fMore', 'fNote', 'fAmount', 'fDate', 'spendError', 'mirrorStatus',
-    'restoreFile', 'backupText', 'fileStatus', 'toast']) {
+    'restoreFile', 'backupText', 'fileStatus', 'privacyLink', 'privacyTitle', 'privacyPolicy', 'toast']) {
     elements['#' + id] = { ...element(), id };
   }
   const form = elements['#sheetForm'];
   elements['#restoreFile'].click = noop;
+  elements['#privacyPolicy'].hidden = true;
   elements['#sheetDiscard'].hidden = true;
   form.addEventListener = (type, handler) => { if (type === 'submit') submit = handler; };
   form.requestSubmit = () => submit({ target: form, preventDefault: noop });

@@ -693,6 +693,17 @@ input[type="month"] { font-size: 14px; padding-left: 10px; padding-right: 8px; m
 .phone-files th, .phone-files td { border-bottom: 1px solid var(--line); padding: 7px 2px; }
 .phone-files th[scope="row"] { font-weight: 450; text-align: left; }
 .phone-files + .paste-restore summary { min-height: 44px; padding-top: 10px; }
+#privacyLink {
+  display: inline-flex; align-items: center; font-size: 14px;
+  text-underline-offset: 3px; text-decoration-thickness: 1px;
+}
+#privacyLink:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#privacyPolicy { margin-bottom: 24px; padding-block: 10px; overflow-wrap: anywhere; }
+#privacyPolicy header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+#privacyTitle { font-size: 1.375rem; scroll-margin-top: calc(var(--sat) + 24px); }
+#privacyPolicy h3 { margin-top: 1.25em; font-size: 1.0625rem; font-weight: 650; }
+#privacyPolicy p { margin: .5em 0; font-size: 1rem; line-height: 1.55; color: var(--ink-2); }
+#privacyPolicy .link { min-width: 44px; font-size: 1rem; scroll-margin-bottom: calc(var(--sab) + var(--tabbar) + 84px); }
 .danger-zone .pane { box-shadow: 0 0 0 1px var(--line); }
 
 /* Sheet: focusable panel, nudge on an empty amount */

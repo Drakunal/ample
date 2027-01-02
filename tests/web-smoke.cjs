@@ -24,6 +24,7 @@ async function exerciseReset(page, undo) {
   assert.equal(before.unreadable, '{');
   assert.equal(before.tour, '1');
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  assert.equal(await page.locator('#privacyLink, #privacyPolicy').count(), 0);
   // Respect the post-render tap guard before starting the two-step confirmation.
   await page.clock.fastForward(400);
   const reset = page.locator('[data-act=reset]');

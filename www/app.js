@@ -1292,7 +1292,10 @@
     };
     return `
       <header class="top plan-top rv"><div><h1>Plan</h1><p>From ${mName(thisMonth())} on · <button class="link inline-link" data-act="tour-start">Take the tour</button></p></div>
-        <button class="secondary preview-link" data-act="preview">Preview ${mName(nextMonth())} ›</button></header>
+        <button class="secondary preview-link" data-act="preview">Preview ${mName(nextMonth())} ›</button>
+        ${requiresIPhoneCopy ? '<a class="link" id="privacyLink" href="#privacyPolicy" data-act="privacy" aria-controls="privacyPolicy" aria-expanded="false">Privacy policy</a>' : ''}
+      </header>
+      ${requiresIPhoneCopy ? iPhonePrivacyPolicy() : ''}
       <section class="pane rv" style="--i:1">
         <div class="sec-head" style="padding:0 0 4px"><h2>Income</h2><span class="num" id="incTotal">${inr(incomeFor(thisMonth()))}<small> a month</small></span></div>
         <p>Everything that comes in each month: salary in hand, freelance, consultation, business and more. Changes apply from ${mName(thisMonth())} on.</p>
@@ -2723,6 +2726,38 @@
       }
     } catch { /* Copy and paste are still available. */ }
   }
+  function iPhonePrivacyPolicy() {
+    return `<article class="pane" id="privacyPolicy" aria-labelledby="privacyTitle" hidden>
+      <header>
+        <h2 id="privacyTitle" tabindex="-1">Privacy policy</h2>
+        <button class="link" data-act="privacy">Close</button>
+      </header>
+      <p>Ample for iPhone works offline. You don’t need an account. Ample doesn’t connect to your bank, show ads, collect analytics or track you across apps or websites.</p>
+      <h3>Your plan</h3>
+      <p>Ample uses the income, expenses, budgets, goals, investments and loans you enter to calculate balances and projections on your iPhone. Your plan, including names and notes, isn’t sent to the developer.</p>
+      <h3>Copies on your iPhone</h3>
+      <p>Ample keeps your plan between visits and saves a second copy inside the app for recovery. If an update fails, this copy may still hold older details. Choose <strong>Retry phone copy</strong> in Plan when prompted.</p>
+      <p>Ample asks iOS to exclude the recovery folder from device backups. Other app data may be backed up depending on your settings. Deleting Ample can remove both copies on your phone.</p>
+      <h3>Backups you control</h3>
+      <p>Backups you save to Files or copy to the clipboard contain your full plan in plain text. Anyone who can read the backup can see your financial details. Choose a private location. Your Files provider or Universal Clipboard may sync the copy to other devices.</p>
+      <p>You can review a backup before choosing <strong>Replace</strong>. Ample tries to remove temporary transfer files after use and when it next opens. The original file stays where you saved it.</p>
+      <h3>Starting over</h3>
+      <p>In Plan, tap <strong>Start over</strong> twice to confirm. After saving a fresh plan, Ample tries to update the recovery copy and remove old local copies kept during upgrades or after read errors. Check for warnings if a step fails. <strong>Undo</strong> restores only the previous plan.</p>
+      <p>Some preferences may remain. Resetting doesn’t clear your clipboard, exported files or existing device backups. Manage those separately on your devices and with your storage provider.</p>
+      <button class="link" data-act="privacy">Back to Plan</button>
+    </article>`;
+  }
+
+  // Keep the Plan fields and any pending Files review in place while reading.
+  function togglePrivacy() {
+    const policy = $('#privacyPolicy'), link = $('#privacyLink');
+    policy.hidden = !policy.hidden;
+    link.setAttribute('aria-expanded', String(!policy.hidden));
+    const target = policy.hidden ? link : $('#privacyTitle');
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: policy.hidden ? 'center' : 'start' });
+  }
+
   function iPhoneBackupPanel() {
     const files = filesPlugin();
     const saveFile = typeof files?.exportFile === 'function';
@@ -3041,6 +3076,7 @@
   };
 
   const actions = {
+    privacy: togglePrivacy,
     preview: () => openPreview(),
     'preview-close': () => closePreview(),
     'budget-edit': t => editBudget(t.dataset.id),
@@ -3462,6 +3498,7 @@
       return;
     }
     if (!sheet.classList.contains('open')) {
+      if (e.key === 'Escape' && ae?.closest?.('#privacyPolicy')) { e.preventDefault(); togglePrivacy(); return; }
       if (e.key === 'Escape' && ae && ae.id === 'actSearch' && searchQ) { e.preventDefault(); actions['clear-search'](); return; }
       if (e.key === 'Enter' && ae && ae.id === 'actSearch') { e.preventDefault(); ae.blur(); return; }
       if (e.key === 'Enter' && ae && ae.classList && ae.classList.contains('iamt')) { e.preventDefault(); ae.blur(); return; }
