@@ -1,0 +1,9 @@
+Ample is an offline budgeting app for iPhone. No login, subscription, bank credentials or external service is required. Amounts are in Indian rupees. The first launch starts with an empty plan. The screenshots use fictional sample entries.
+
+1. Tap Skip on the welcome tour. In Plan, add an income and a variable cost such as Groceries. Enter a monthly amount for each.
+2. Tap Add spend, enter 480, choose Groceries and confirm. In Activity, open the entry to review it.
+3. Open Goals, skip the optional tour and add a goal. In Plan, tap Preview for next month, edit Groceries and review the estimate. Cancel to leave the plan unchanged.
+4. In Plan, open Privacy policy while offline. Close and Back to Plan both return to the same screen.
+5. To check backup handling, use Plan > Backup > Save to Files, then Restore from Files. Select the test file, review the counts and tap Cancel. Remove the test file afterwards.
+
+Only use fictional data. The Files and clipboard exports are plain text. Ample records information entered by the user and does not initiate transactions.
