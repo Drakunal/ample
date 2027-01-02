@@ -70,6 +70,7 @@ async function exercise(engine, viewport) {
 
     await page.goto('https://ample.test/');
     await button('Skip').click();
+    assert.equal(await page.locator('body.ios, .system-body, #sheet.iphone').count(), 0);
     await button('Add spend').click();
     for (const digit of '480') await button(digit).click();
     const note = page.getByLabel('Note', { exact: true });
